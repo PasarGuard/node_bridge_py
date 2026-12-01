@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta
 from ipaddress import ip_address
 from pathlib import Path
 from unittest.mock import patch
+from uuid import uuid4
 
 from aiohttp import web
 from cryptography import x509
@@ -37,7 +38,7 @@ KEY = "00000000-0000-0000-0000-000000000000"
 
 def certificate(directory, *, identity="127.0.0.1", dates="valid", san=True):
     key = ec.generate_private_key(ec.SECP256R1())
-    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "127.0.0.1")])
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, f"127.0.0.1 #{uuid4().hex[:8]}")])
     now = datetime.now(UTC)
     before, after = now - timedelta(days=1), now + timedelta(days=1)
     if dates == "expired":

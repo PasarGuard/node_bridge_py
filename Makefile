@@ -26,3 +26,14 @@ install_uv:
 
 format:
 	ruff format .
+
+PYTHON_VERSIONS ?= 3.12 3.14
+
+test:
+	uv run --with uvloop python -W error::ResourceWarning -m unittest discover -s tests
+
+test_matrix:
+	@for version in $(PYTHON_VERSIONS); do \
+		echo "==> Python $$version"; \
+		uv run --python $$version --with uvloop python -W error::ResourceWarning -m unittest discover -s tests || exit 1; \
+	done
