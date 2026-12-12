@@ -35,9 +35,9 @@ except ImportError:
 KEY = "00000000-0000-0000-0000-000000000000"
 
 
-def certificate(directory, *, identity="127.0.0.1", dates="valid", san=True):
+def certificate(directory, *, identity="127.0.0.1", dates="valid", san=True, common_name="127.0.0.1"):
     key = ec.generate_private_key(ec.SECP256R1())
-    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "127.0.0.1")])
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, common_name)])
     now = datetime.now(UTC)
     before, after = now - timedelta(days=1), now + timedelta(days=1)
     if dates == "expired":
@@ -439,7 +439,8 @@ class TLSTransportTests(unittest.IsolatedAsyncioTestCase):
     async def _exercise_certificate_replacement(self, transport, mode):
         with tempfile.TemporaryDirectory() as first_dir, tempfile.TemporaryDirectory() as next_dir:
             first_ctx, first_pem, first_pin = certificate(first_dir)
-            next_ctx, next_pem, next_pin = certificate(next_dir)
+            # Give OpenSSL distinct self-signed trust anchors while keeping the same IP SAN.
+            next_ctx, next_pem, next_pin = certificate(next_dir, common_name="replacement")
             active = first_ctx
             first_ctx.sni_callback = lambda sock, name, ctx: setattr(sock, "context", active)
             calls = []

@@ -133,7 +133,7 @@ For a private proxy CA, configure the runtime trust store (for example, `SSL_CER
 
 ## User/Proxy Builders
 
-Use helpers for creating protobuf user/proxy payloads.
+Use helpers for creating protobuf user/proxy payloads. For Shadowsocks, supply the user password here and set the encryption method in each inbound’s settings.
 
 ```python
 user = Bridge.create_user(
@@ -144,7 +144,6 @@ user = Bridge.create_user(
         vless_flow="",
         trojan_password="",
         shadowsocks_password="",
-        shadowsocks_method="",
         wireguard_public_key="",
         wireguard_peer_ips=["10.10.0.2/32"],
     ),
