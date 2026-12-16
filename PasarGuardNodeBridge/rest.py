@@ -293,6 +293,28 @@ class Node(PasarGuardNode):
             proto_response_class=service.LatencyResponse,
         )
 
+    async def test_outbounds(
+        self,
+        outbounds: str,
+        tags: list[str],
+        mode: str = "http",
+        url: str = "https://www.google.com/generate_204",
+        dns: str = "",
+        test_timeout: int = 10,
+        timeout: int | None = None,
+    ) -> service.OutboundTestResponse | None:
+        # On top of the test itself, the node needs time to start a core and to look up the exit address.
+        timeout = timeout or test_timeout + 20
+        return await self._make_request(
+            method="POST",
+            endpoint="outbounds/test",
+            timeout=timeout,
+            proto_message=service.OutboundTestRequest(
+                outbounds=outbounds, tags=tags, mode=mode, url=url, dns=dns, timeout=test_timeout
+            ),
+            proto_response_class=service.OutboundTestResponse,
+        )
+
     async def get_user_online_stats(self, email: str, timeout: int | None = None) -> service.OnlineStatResponse | None:
         timeout = timeout or self._default_timeout
         return await self._make_request(
