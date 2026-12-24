@@ -12,7 +12,6 @@ from grpclib.const import Cardinality, Handler
 from grpclib.protocol import H2Protocol
 from grpclib.server import Server
 from h2.connection import H2Connection
-from h2.exceptions import StreamIDTooLowError
 from h2.stream import StreamClosedBy
 from hyperframe.frame import DataFrame, HeadersFrame, RstStreamFrame
 from python_socks.async_.asyncio import Proxy
@@ -187,8 +186,8 @@ class ClosedStreamsCapTests(unittest.IsolatedAsyncioTestCase):
             await node._client.SyncUsers(service.Users())
         self.assertNotIn(1, h2._closed_streams)
         self.assertEqual(len(h2._closed_streams), FLOOR)
-        self.assertEqual(h2.receive_data(RstStreamFrame(1, error_code=8).serialize()), [])
-        self.assertEqual(h2.receive_data(DataFrame(1, data=b"late").serialize()), [])
+        node.channel._protocol.data_received(RstStreamFrame(1, error_code=8).serialize())
+        node.channel._protocol.data_received(DataFrame(1, data=b"late").serialize())
 
         self.receiver.release.set()
         info = await node._handle_grpc_request(node._client.GetBaseInfo, service.Empty(), timeout=5)
@@ -209,10 +208,13 @@ class ClosedStreamsCapTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(h2.open_outbound_streams, 0)
         self.assertEqual(len(h2._closed_streams), FLOOR)
         self.assertIn(1, h2._closed_streams)
-        self.assertEqual(h2.receive_data(headers), [])
+        node.channel._protocol.data_received(headers)
         await node._client.SyncUsers(service.Users())
+        self.assertIs(_h2(node.channel), h2)
         self.assertEqual(h2.open_outbound_streams, 0)
         self.assertNotIn(1, h2._closed_streams)
-        # Once reset history expires, h2 treats late HEADERS as a connection error.
-        with self.assertRaises(StreamIDTooLowError):
-            h2.receive_data(headers)
+        # After eviction, grpclib closes the connection on h2's protocol error.
+        node.channel._protocol.data_received(headers)
+        self.assertFalse(node.channel._connected)
+        await node._client.SyncUsers(service.Users())
+        self.assertIsNot(_h2(node.channel), h2)
