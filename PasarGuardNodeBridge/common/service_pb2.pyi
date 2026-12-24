@@ -255,12 +255,10 @@ class Trojan(_message.Message):
     def __init__(self, password: _Optional[str] = ...) -> None: ...
 
 class Shadowsocks(_message.Message):
-    __slots__ = ("password", "method")
+    __slots__ = ("password",)
     PASSWORD_FIELD_NUMBER: _ClassVar[int]
-    METHOD_FIELD_NUMBER: _ClassVar[int]
     password: str
-    method: str
-    def __init__(self, password: _Optional[str] = ..., method: _Optional[str] = ...) -> None: ...
+    def __init__(self, password: _Optional[str] = ...) -> None: ...
 
 class Wireguard(_message.Message):
     __slots__ = ("public_key", "peer_ips", "pre_shared_key")
