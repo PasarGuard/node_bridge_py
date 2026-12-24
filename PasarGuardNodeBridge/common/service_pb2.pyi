@@ -146,6 +146,52 @@ class LatencyResponse(_message.Message):
     latencies: _containers.RepeatedCompositeFieldContainer[Latency]
     def __init__(self, latencies: _Optional[_Iterable[_Union[Latency, _Mapping]]] = ...) -> None: ...
 
+class OutboundTestRequest(_message.Message):
+    __slots__ = ("outbounds", "tags", "mode", "url", "dns", "timeout")
+    OUTBOUNDS_FIELD_NUMBER: _ClassVar[int]
+    TAGS_FIELD_NUMBER: _ClassVar[int]
+    MODE_FIELD_NUMBER: _ClassVar[int]
+    URL_FIELD_NUMBER: _ClassVar[int]
+    DNS_FIELD_NUMBER: _ClassVar[int]
+    TIMEOUT_FIELD_NUMBER: _ClassVar[int]
+    outbounds: str
+    tags: _containers.RepeatedScalarFieldContainer[str]
+    mode: str
+    url: str
+    dns: str
+    timeout: int
+    def __init__(self, outbounds: _Optional[str] = ..., tags: _Optional[_Iterable[str]] = ..., mode: _Optional[str] = ..., url: _Optional[str] = ..., dns: _Optional[str] = ..., timeout: _Optional[int] = ...) -> None: ...
+
+class OutboundTestResult(_message.Message):
+    __slots__ = ("tag", "success", "error", "mode", "delay", "tls_delay", "first_byte_delay", "http_status", "exit_ip", "exit_country")
+    TAG_FIELD_NUMBER: _ClassVar[int]
+    SUCCESS_FIELD_NUMBER: _ClassVar[int]
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    MODE_FIELD_NUMBER: _ClassVar[int]
+    DELAY_FIELD_NUMBER: _ClassVar[int]
+    TLS_DELAY_FIELD_NUMBER: _ClassVar[int]
+    FIRST_BYTE_DELAY_FIELD_NUMBER: _ClassVar[int]
+    HTTP_STATUS_FIELD_NUMBER: _ClassVar[int]
+    EXIT_IP_FIELD_NUMBER: _ClassVar[int]
+    EXIT_COUNTRY_FIELD_NUMBER: _ClassVar[int]
+    tag: str
+    success: bool
+    error: str
+    mode: str
+    delay: int
+    tls_delay: int
+    first_byte_delay: int
+    http_status: int
+    exit_ip: str
+    exit_country: str
+    def __init__(self, tag: _Optional[str] = ..., success: bool = ..., error: _Optional[str] = ..., mode: _Optional[str] = ..., delay: _Optional[int] = ..., tls_delay: _Optional[int] = ..., first_byte_delay: _Optional[int] = ..., http_status: _Optional[int] = ..., exit_ip: _Optional[str] = ..., exit_country: _Optional[str] = ...) -> None: ...
+
+class OutboundTestResponse(_message.Message):
+    __slots__ = ("results",)
+    RESULTS_FIELD_NUMBER: _ClassVar[int]
+    results: _containers.RepeatedCompositeFieldContainer[OutboundTestResult]
+    def __init__(self, results: _Optional[_Iterable[_Union[OutboundTestResult, _Mapping]]] = ...) -> None: ...
+
 class BackendStatsResponse(_message.Message):
     __slots__ = ("num_goroutine", "num_gc", "alloc", "total_alloc", "sys", "mallocs", "frees", "live_objects", "pause_total_ns", "uptime")
     NUM_GOROUTINE_FIELD_NUMBER: _ClassVar[int]
