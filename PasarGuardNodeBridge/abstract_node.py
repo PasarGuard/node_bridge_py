@@ -46,6 +46,19 @@ class PasarGuardNode(Controller, ABC):
         raise NotImplementedError
 
     @abstractmethod
+    async def test_outbounds(
+        self,
+        outbounds: str,
+        tags: list[str],
+        mode: str = "http",
+        url: str = "https://www.google.com/generate_204",
+        dns: str = "",
+        test_timeout: int = 10,
+        timeout: int | None = None,
+    ) -> service.OutboundTestResponse | None:
+        raise NotImplementedError
+
+    @abstractmethod
     async def get_user_online_stats(self, email: str, timeout: int | None = None) -> service.OnlineStatResponse | None:
         raise NotImplementedError
 

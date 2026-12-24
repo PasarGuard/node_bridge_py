@@ -43,7 +43,7 @@ class BaseInfoResponse(_message.Message):
     started: bool
     core_version: str
     node_version: str
-    def __init__(self, started: bool = ..., core_version: _Optional[str] = ..., node_version: _Optional[str] = ...) -> None: ...
+    def __init__(self, started: _Optional[bool] = ..., core_version: _Optional[str] = ..., node_version: _Optional[str] = ...) -> None: ...
 
 class Backend(_message.Message):
     __slots__ = ("type", "config", "users", "keep_alive", "exclude_inbounds")
@@ -91,7 +91,7 @@ class StatRequest(_message.Message):
     name: str
     reset: bool
     type: StatType
-    def __init__(self, name: _Optional[str] = ..., reset: bool = ..., type: _Optional[_Union[StatType, str]] = ...) -> None: ...
+    def __init__(self, name: _Optional[str] = ..., reset: _Optional[bool] = ..., type: _Optional[_Union[StatType, str]] = ...) -> None: ...
 
 class OnlineStatResponse(_message.Message):
     __slots__ = ("name", "value")
@@ -132,7 +132,7 @@ class Latency(_message.Message):
     last_seen_time: int
     last_try_time: int
     source: str
-    def __init__(self, name: _Optional[str] = ..., alive: bool = ..., delay: _Optional[int] = ..., link: _Optional[str] = ..., last_seen_time: _Optional[int] = ..., last_try_time: _Optional[int] = ..., source: _Optional[str] = ...) -> None: ...
+    def __init__(self, name: _Optional[str] = ..., alive: _Optional[bool] = ..., delay: _Optional[int] = ..., link: _Optional[str] = ..., last_seen_time: _Optional[int] = ..., last_try_time: _Optional[int] = ..., source: _Optional[str] = ...) -> None: ...
 
 class LatencyRequest(_message.Message):
     __slots__ = ("name",)
@@ -145,6 +145,52 @@ class LatencyResponse(_message.Message):
     LATENCIES_FIELD_NUMBER: _ClassVar[int]
     latencies: _containers.RepeatedCompositeFieldContainer[Latency]
     def __init__(self, latencies: _Optional[_Iterable[_Union[Latency, _Mapping]]] = ...) -> None: ...
+
+class OutboundTestRequest(_message.Message):
+    __slots__ = ("outbounds", "tags", "mode", "url", "dns", "timeout")
+    OUTBOUNDS_FIELD_NUMBER: _ClassVar[int]
+    TAGS_FIELD_NUMBER: _ClassVar[int]
+    MODE_FIELD_NUMBER: _ClassVar[int]
+    URL_FIELD_NUMBER: _ClassVar[int]
+    DNS_FIELD_NUMBER: _ClassVar[int]
+    TIMEOUT_FIELD_NUMBER: _ClassVar[int]
+    outbounds: str
+    tags: _containers.RepeatedScalarFieldContainer[str]
+    mode: str
+    url: str
+    dns: str
+    timeout: int
+    def __init__(self, outbounds: _Optional[str] = ..., tags: _Optional[_Iterable[str]] = ..., mode: _Optional[str] = ..., url: _Optional[str] = ..., dns: _Optional[str] = ..., timeout: _Optional[int] = ...) -> None: ...
+
+class OutboundTestResult(_message.Message):
+    __slots__ = ("tag", "success", "error", "mode", "delay", "tls_delay", "first_byte_delay", "http_status", "exit_ip", "exit_country")
+    TAG_FIELD_NUMBER: _ClassVar[int]
+    SUCCESS_FIELD_NUMBER: _ClassVar[int]
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    MODE_FIELD_NUMBER: _ClassVar[int]
+    DELAY_FIELD_NUMBER: _ClassVar[int]
+    TLS_DELAY_FIELD_NUMBER: _ClassVar[int]
+    FIRST_BYTE_DELAY_FIELD_NUMBER: _ClassVar[int]
+    HTTP_STATUS_FIELD_NUMBER: _ClassVar[int]
+    EXIT_IP_FIELD_NUMBER: _ClassVar[int]
+    EXIT_COUNTRY_FIELD_NUMBER: _ClassVar[int]
+    tag: str
+    success: bool
+    error: str
+    mode: str
+    delay: int
+    tls_delay: int
+    first_byte_delay: int
+    http_status: int
+    exit_ip: str
+    exit_country: str
+    def __init__(self, tag: _Optional[str] = ..., success: _Optional[bool] = ..., error: _Optional[str] = ..., mode: _Optional[str] = ..., delay: _Optional[int] = ..., tls_delay: _Optional[int] = ..., first_byte_delay: _Optional[int] = ..., http_status: _Optional[int] = ..., exit_ip: _Optional[str] = ..., exit_country: _Optional[str] = ...) -> None: ...
+
+class OutboundTestResponse(_message.Message):
+    __slots__ = ("results",)
+    RESULTS_FIELD_NUMBER: _ClassVar[int]
+    results: _containers.RepeatedCompositeFieldContainer[OutboundTestResult]
+    def __init__(self, results: _Optional[_Iterable[_Union[OutboundTestResult, _Mapping]]] = ...) -> None: ...
 
 class BackendStatsResponse(_message.Message):
     __slots__ = ("num_goroutine", "num_gc", "alloc", "total_alloc", "sys", "mallocs", "frees", "live_objects", "pause_total_ns", "uptime")
@@ -291,7 +337,7 @@ class UsersChunk(_message.Message):
     users: _containers.RepeatedCompositeFieldContainer[User]
     index: int
     last: bool
-    def __init__(self, users: _Optional[_Iterable[_Union[User, _Mapping]]] = ..., index: _Optional[int] = ..., last: bool = ...) -> None: ...
+    def __init__(self, users: _Optional[_Iterable[_Union[User, _Mapping]]] = ..., index: _Optional[int] = ..., last: _Optional[bool] = ...) -> None: ...
 
 class RoutingRule(_message.Message):
     __slots__ = ("outbound_tag", "rule_tag")
@@ -350,7 +396,7 @@ class TestRouteRequest(_message.Message):
     attributes: _containers.ScalarMap[str, str]
     field_selectors: _containers.RepeatedScalarFieldContainer[str]
     publish_result: bool
-    def __init__(self, inbound_tag: _Optional[str] = ..., network: _Optional[str] = ..., target_ip: _Optional[str] = ..., target_domain: _Optional[str] = ..., target_port: _Optional[int] = ..., protocol: _Optional[str] = ..., user: _Optional[str] = ..., attributes: _Optional[_Mapping[str, str]] = ..., field_selectors: _Optional[_Iterable[str]] = ..., publish_result: bool = ...) -> None: ...
+    def __init__(self, inbound_tag: _Optional[str] = ..., network: _Optional[str] = ..., target_ip: _Optional[str] = ..., target_domain: _Optional[str] = ..., target_port: _Optional[int] = ..., protocol: _Optional[str] = ..., user: _Optional[str] = ..., attributes: _Optional[_Mapping[str, str]] = ..., field_selectors: _Optional[_Iterable[str]] = ..., publish_result: _Optional[bool] = ...) -> None: ...
 
 class RouteResult(_message.Message):
     __slots__ = ("outbound_tag", "outbound_group_tags", "inbound_tag", "network", "target_domain")
@@ -372,7 +418,7 @@ class AddRoutingRuleRequest(_message.Message):
     SHOULD_RESET_FIELD_NUMBER: _ClassVar[int]
     rule: str
     should_reset: bool
-    def __init__(self, rule: _Optional[str] = ..., should_reset: bool = ...) -> None: ...
+    def __init__(self, rule: _Optional[str] = ..., should_reset: _Optional[bool] = ...) -> None: ...
 
 class RemoveRoutingRuleRequest(_message.Message):
     __slots__ = ("rule_tag",)
