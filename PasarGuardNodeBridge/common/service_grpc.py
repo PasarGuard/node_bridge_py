@@ -47,6 +47,10 @@ class NodeServiceBase(abc.ABC):
         pass
 
     @abc.abstractmethod
+    async def TestOutbounds(self, stream: 'grpclib.server.Stream[PasarGuardNodeBridge.common.service_pb2.OutboundTestRequest, PasarGuardNodeBridge.common.service_pb2.OutboundTestResponse]') -> None:
+        pass
+
+    @abc.abstractmethod
     async def GetUserOnlineStats(self, stream: 'grpclib.server.Stream[PasarGuardNodeBridge.common.service_pb2.StatRequest, PasarGuardNodeBridge.common.service_pb2.OnlineStatResponse]') -> None:
         pass
 
@@ -139,6 +143,12 @@ class NodeServiceBase(abc.ABC):
                 grpclib.const.Cardinality.UNARY_UNARY,
                 PasarGuardNodeBridge.common.service_pb2.LatencyRequest,
                 PasarGuardNodeBridge.common.service_pb2.LatencyResponse,
+            ),
+            '/service.NodeService/TestOutbounds': grpclib.const.Handler(
+                self.TestOutbounds,
+                grpclib.const.Cardinality.UNARY_UNARY,
+                PasarGuardNodeBridge.common.service_pb2.OutboundTestRequest,
+                PasarGuardNodeBridge.common.service_pb2.OutboundTestResponse,
             ),
             '/service.NodeService/GetUserOnlineStats': grpclib.const.Handler(
                 self.GetUserOnlineStats,
@@ -259,6 +269,12 @@ class NodeServiceStub:
             '/service.NodeService/GetOutboundsLatency',
             PasarGuardNodeBridge.common.service_pb2.LatencyRequest,
             PasarGuardNodeBridge.common.service_pb2.LatencyResponse,
+        )
+        self.TestOutbounds = grpclib.client.UnaryUnaryMethod(
+            channel,
+            '/service.NodeService/TestOutbounds',
+            PasarGuardNodeBridge.common.service_pb2.OutboundTestRequest,
+            PasarGuardNodeBridge.common.service_pb2.OutboundTestResponse,
         )
         self.GetUserOnlineStats = grpclib.client.UnaryUnaryMethod(
             channel,
