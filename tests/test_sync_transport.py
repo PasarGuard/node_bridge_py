@@ -14,11 +14,18 @@ from grpclib.server import Server
 from PasarGuardNodeBridge.aiohttp_compat import LazyClientSession, make_timeout
 from PasarGuardNodeBridge.common import service_grpc
 from PasarGuardNodeBridge.common import service_pb2 as service
+from PasarGuardNodeBridge.controller import NodeAPIError
 from PasarGuardNodeBridge.grpclib import Node as GrpcNode
 from PasarGuardNodeBridge.rest import Node as RestNode
 from PasarGuardNodeBridge.storage import InMemoryUserSyncStore
 
 STARTED = service.BaseInfoResponse(started=True, node_version="0.5.4", core_version="26.10.10")
+TESTED = service.OutboundTestResponse(
+    results=[
+        service.OutboundTestResult(tag="fast", success=True, mode="http", delay=42, exit_ip="192.0.2.1"),
+        service.OutboundTestResult(tag="broken", error="no answer within 7s", mode="http"),
+    ]
+)
 
 
 class SyncTransportTests(unittest.IsolatedAsyncioTestCase):
@@ -183,6 +190,10 @@ class SyncTransportTests(unittest.IsolatedAsyncioTestCase):
                 await stream.recv_message()
                 await stream.send_message(service.Empty())
 
+            async def test_outbounds(inner, stream):
+                self.tested = await stream.recv_message()
+                await stream.send_message(TESTED)
+
             def __mapping__(inner):
                 return {
                     "/service.NodeService/SyncUsersChunked": Handler(
@@ -193,6 +204,12 @@ class SyncTransportTests(unittest.IsolatedAsyncioTestCase):
                     ),
                     "/service.NodeService/SyncUsers": Handler(
                         inner.snapshot, Cardinality.UNARY_UNARY, service.Users, service.Empty
+                    ),
+                    "/service.NodeService/TestOutbounds": Handler(
+                        inner.test_outbounds,
+                        Cardinality.UNARY_UNARY,
+                        service.OutboundTestRequest,
+                        service.OutboundTestResponse,
                     ),
                 }
 
@@ -244,9 +261,14 @@ class SyncTransportTests(unittest.IsolatedAsyncioTestCase):
             await request.read()
             return web.Response(body=service.Empty().SerializeToString())
 
+        async def test_outbounds(request):
+            self.tested = service.OutboundTestRequest.FromString(await request.read())
+            return web.Response(body=TESTED.SerializeToString())
+
         app = web.Application()
         app.router.add_put("/users/sync/chunked", receive)
         app.router.add_post("/start", start)
+        app.router.add_post("/outbounds/test", test_outbounds)
         app.router.add_put("/users/sync", snapshot)
         runner = web.AppRunner(app)
         await runner.setup()
@@ -311,6 +333,49 @@ class SyncTransportTests(unittest.IsolatedAsyncioTestCase):
                 node._hold_rejected_user(held, "proxy is not a UserManager")
                 await node.start(config="{}", backend_type=0, users=[held])
                 self.assertEqual(node._sync_retries, {})
+
+    async def test_outbound_test_reaches_the_node(self):
+        for start in (self.start_grpc, self.start_rest):
+            node = await start(lambda emails: None)
+            with self.subTest(transport=node.__module__):
+                response = await node.test_outbounds(
+                    '[{"tag":"fast"},{"tag":"broken"}]',
+                    ["fast", "broken"],
+                    mode="http",
+                    url="https://example.com",
+                    dns='{"servers":["1.1.1.1"]}',
+                    test_timeout=7,
+                )
+                self.assertEqual(response, TESTED)
+                self.assertEqual(
+                    self.tested,
+                    service.OutboundTestRequest(
+                        outbounds='[{"tag":"fast"},{"tag":"broken"}]',
+                        tags=["fast", "broken"],
+                        mode="http",
+                        url="https://example.com",
+                        dns='{"servers":["1.1.1.1"]}',
+                        timeout=7,
+                    ),
+                )
+
+    async def test_rest_redirects_fail_requests_and_retain_chunked_users(self):
+        for status in (301, 302, 303, 307, 308):
+            with self.subTest(status=status):
+                calls = []
+
+                def redirect(emails, calls=calls, status=status):
+                    calls.append(emails)
+                    return web.Response(status=status, headers={"Location": "/users/sync"})
+
+                node = await self.start_rest(redirect)
+                with self.assertRaises(NodeAPIError):
+                    await node._make_request("PUT", "users/sync/chunked", 3)
+                users = [service.User(email="pending")]
+                failed = await node.sync_users_chunked(users)
+                self.assertEqual(failed, users)
+                self.assertFalse(failed.rejected)
+                self.assertEqual(calls, [[], ["pending"]])
 
     async def test_only_backend_rejections_are_split(self):
         grpc_cases = [

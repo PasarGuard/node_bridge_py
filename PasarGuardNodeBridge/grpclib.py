@@ -1,12 +1,18 @@
 import asyncio
 import logging
+import random
+import ssl
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from types import TracebackType
+from typing import Any, NoReturn, Self, TypeVar
 
-from grpclib.client import Channel, Stream
+from google.protobuf.message import Message
+from grpclib.client import Channel, Stream, UnaryUnaryMethod
 from grpclib.config import Configuration
 from grpclib.const import Status
 from grpclib.exceptions import GRPCError, StreamTerminatedError
+from grpclib.protocol import H2Protocol
 from python_socks.async_.asyncio import Proxy
 
 from PasarGuardNodeBridge.abstract_node import PasarGuardNode
@@ -15,25 +21,103 @@ from PasarGuardNodeBridge.common import service_pb2 as service
 from PasarGuardNodeBridge.controller import FailedUsers, Health, NodeAPIError
 from PasarGuardNodeBridge.log_stream import deliver_stream_error
 from PasarGuardNodeBridge.storage import LifecycleOperation, LifecycleStatus
-from PasarGuardNodeBridge.utils import format_host_for_url, grpc_to_http_status
+from PasarGuardNodeBridge.tls import TLSPolicy, TLSStatus, verification_error_detail
+from PasarGuardNodeBridge.utils import format_host_for_url, grpc_to_http_status, normalize_host
+
+RequestT = TypeVar("RequestT", bound=Message)
+ResponseT = TypeVar("ResponseT", bound=Message)
+
+# h2 retains 65,536 entries per connection by default. Smaller histories save
+# memory but shorten the window for recognising late HEADERS after a reset.
+DEFAULT_MAX_CLOSED_STREAMS = 4096
+MIN_MAX_CLOSED_STREAMS = 128
+_logger = logging.getLogger(__name__)
 
 
-class ProxiedChannel(Channel):
-    def __init__(self, *args, proxy_url: str, **kwargs):
+def _normalize_max_closed_streams(limit: int | None, log: logging.Logger) -> int | None:
+    if limit is None:
+        return None
+    if isinstance(limit, bool) or not isinstance(limit, int):
+        raise TypeError("max_closed_streams must be an integer or None")
+    if limit < MIN_MAX_CLOSED_STREAMS:
+        log.warning("max_closed_streams=%d is below the minimum, using %d", limit, MIN_MAX_CLOSED_STREAMS)
+        return MIN_MAX_CLOSED_STREAMS
+    return limit
+
+
+class _CappedChannel(Channel):
+    def __init__(self, *args: Any, max_closed_streams: int | None = DEFAULT_MAX_CLOSED_STREAMS, **kwargs: Any) -> None:
+        self._max_closed_streams = _normalize_max_closed_streams(max_closed_streams, _logger)
+        super().__init__(*args, **kwargs)
+
+    async def _open_connection(self) -> H2Protocol:
+        return await super()._create_connection()
+
+    async def _create_connection(self) -> H2Protocol:
+        protocol = await self._open_connection()
+        if self._max_closed_streams is None:
+            return protocol
+
+        # grpclib has initialized h2, but no RPC can use the connection yet.
+        # h2 checks the limit on each insertion and exposes no public setter.
+        try:
+            history = protocol.connection._connection._closed_streams
+            if hasattr(history, "_size_limit"):
+                history._size_limit = self._max_closed_streams
+                return protocol
+        except (AttributeError, TypeError):
+            pass
+        _logger.warning("Unable to apply max_closed_streams=%d with this grpclib/h2 version", self._max_closed_streams)
+        return protocol
+
+
+class ProxiedChannel(_CappedChannel):
+    def __init__(self, *args: Any, proxy_url: str, proxy_rdns: bool | None = None, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self._proxy_url = proxy_url
+        self._proxy_rdns = proxy_rdns
 
-    async def _create_connection(self):
-        proxy = Proxy.from_url(self._proxy_url)
+    async def _open_connection(self) -> H2Protocol:
+        proxy = Proxy.from_url(self._proxy_url, rdns=self._proxy_rdns)
         sock = await proxy.connect(dest_host=self._host, dest_port=self._port)
         server_hostname = self._config.ssl_target_name_override or self._host
-        _, protocol = await self._loop.create_connection(
-            self._protocol_factory,
-            sock=sock,
-            ssl=self._ssl,
-            server_hostname=(server_hostname if self._ssl is not None else None),
-        )
+        try:
+            _, protocol = await self._loop.create_connection(
+                self._protocol_factory,
+                sock=sock,
+                ssl=self._ssl,
+                server_hostname=(server_hostname if self._ssl is not None else None),
+            )
+        except BaseException:
+            sock.close()
+            raise
         return protocol
+
+
+class VerifiedChannel(_CappedChannel):
+    def __init__(self, *args: Any, tls_policy: TLSPolicy, tls_status: TLSStatus | None = None, **kwargs: Any) -> None:
+        self._tls_policy = tls_policy
+        self._tls_status = tls_status
+        super().__init__(*args, **kwargs)
+
+    async def _create_connection(self) -> H2Protocol:
+        policy = self._tls_policy
+        status = self._tls_status
+        try:
+            protocol = await super()._create_connection()
+            if policy is not self._tls_policy:
+                protocol.connection._transport.abort()
+                raise ConnectionError("TLS verification configuration changed while connecting; reconnect required")
+            policy.guard(protocol.connection._transport, self._host, status)
+            return protocol
+        except Exception as error:
+            if status is not None:
+                status.failed(error)
+            raise
+
+
+class VerifiedProxiedChannel(VerifiedChannel, ProxiedChannel):
+    pass
 
 
 class Node(PasarGuardNode):
@@ -42,21 +126,23 @@ class Node(PasarGuardNode):
         address: str,
         port: int,
         api_port: int,
-        server_ca: str,
         api_key: str,
         name: str = "default",
-        extra: dict | None = None,
+        extra: dict[str, Any] | None = None,
         logger: logging.Logger | None = None,
         default_timeout: int = 10,
         internal_timeout: int = 15,
         max_message_size: int | None = None,
         proxy: str | None = None,
-        **kwargs,
-    ):
+        *,
+        server_ca: str | None = None,
+        certificate_sha256: str | None = None,
+        max_closed_streams: int | None = DEFAULT_MAX_CLOSED_STREAMS,
+        **kwargs: Any,
+    ) -> None:
         host_for_url = format_host_for_url(address)
         service_url = f"https://{host_for_url}:{api_port}/"
         super().__init__(
-            server_ca,
             api_key,
             service_url,
             name,
@@ -65,9 +151,12 @@ class Node(PasarGuardNode):
             default_timeout,
             internal_timeout,
             proxy,
+            server_ca=server_ca,
+            certificate_sha256=certificate_sha256,
             **kwargs,
         )
 
+        max_closed_streams = _normalize_max_closed_streams(max_closed_streams, self.logger)
         try:
             # Set HTTP/2 window sizes to 64MB to handle large node configurations
             # Default is 4MB which can be exceeded with many users or large configs
@@ -75,15 +164,19 @@ class Node(PasarGuardNode):
             if max_message_size is None:
                 max_message_size = 64 * 1024 * 1024  # 64MB
             self._max_message_size = max_message_size
-            channel_class = Channel if self._proxy is None else ProxiedChannel
+            channel_class = VerifiedChannel if self._proxy is None else VerifiedProxiedChannel
             channel_kwargs = {}
             if self._proxy is not None:
                 if not self._proxy.grpc_supported:
                     raise NodeAPIError(-7, f"{self._proxy.scheme.upper()} proxies are not supported for gRPC transport")
                 channel_kwargs["proxy_url"] = self._proxy.url
+                channel_kwargs["proxy_rdns"] = self._proxy.rdns
 
             self.channel = channel_class(
-                host=address,
+                host=normalize_host(address),
+                max_closed_streams=max_closed_streams,
+                tls_policy=self._tls_policy,
+                tls_status=self._service_tls_status,
                 port=port,
                 ssl=self.ctx,
                 config=Configuration(
@@ -102,7 +195,7 @@ class Node(PasarGuardNode):
 
         self._node_lock = asyncio.Lock()
 
-    def _close_chan(self):
+    def _close_chan(self) -> None:
         """Close gRPC channel"""
         if hasattr(self, "channel"):
             try:
@@ -110,20 +203,24 @@ class Node(PasarGuardNode):
             except Exception as e:
                 self.logger.debug(f"[{self.name}] Failed to close gRPC channel | Error: {type(e).__name__} - {e!s}")
 
-    async def __aenter__(self):
+    async def __aenter__(self) -> Self:
         return self
 
-    async def __aexit__(self, exc_type, exc_val, exc_tb):
+    async def __aexit__(
+        self, exc_type: type[BaseException] | None, exc_val: BaseException | None, exc_tb: TracebackType | None
+    ) -> None:
         await self.stop()
         self._close_chan()
 
-    def __del__(self):
+    def __del__(self) -> None:
         self._close_chan()
 
-    def _handle_error(self, error: BaseException):
+    def _handle_error(self, error: BaseException) -> NoReturn:
         """Convert gRPC errors to NodeAPIError with HTTP status codes."""
         if isinstance(error, asyncio.TimeoutError):
             raise NodeAPIError(-1, "Request timed out")
+        elif isinstance(error, ssl.SSLCertVerificationError):
+            raise NodeAPIError(-2, verification_error_detail(error))
         elif isinstance(error, GRPCError):
             http_status = grpc_to_http_status(error.status)
             message = error.message or "Unknown gRPC error"
@@ -133,7 +230,9 @@ class Node(PasarGuardNode):
         else:
             raise NodeAPIError(0, str(error))
 
-    async def _handle_grpc_request(self, method, request, timeout: int | None = None):
+    async def _handle_grpc_request(
+        self, method: UnaryUnaryMethod[RequestT, ResponseT], request: RequestT, timeout: int | None = None
+    ) -> ResponseT:
         """Handle a gRPC request and convert errors to NodeAPIError."""
         timeout = timeout or self._internal_timeout
         try:
@@ -214,9 +313,7 @@ class Node(PasarGuardNode):
                         self.logger.debug(
                             f"[{self.name}] Best-effort Stop request failed | Error: {type(e).__name__} - {e!s}"
                         )
-                    await self._release_lifecycle_lease(
-                        lease, LifecycleStatus.STOPPED, desired=LifecycleStatus.STOPPED
-                    )
+                    await self._release_lifecycle_lease(lease, LifecycleStatus.STOPPED, desired=LifecycleStatus.STOPPED)
             except BaseException:
                 await self._release_lifecycle_lease(lease, LifecycleStatus.BROKEN, desired=LifecycleStatus.STOPPED)
                 raise
@@ -262,6 +359,26 @@ class Node(PasarGuardNode):
         return await self._handle_grpc_request(
             method=self._client.GetOutboundsLatency,
             request=service.LatencyRequest(name=name),
+            timeout=timeout,
+        )
+
+    async def test_outbounds(
+        self,
+        outbounds: str,
+        tags: list[str],
+        mode: str = "http",
+        url: str = "https://www.google.com/generate_204",
+        dns: str = "",
+        test_timeout: int = 10,
+        timeout: int | None = None,
+    ) -> service.OutboundTestResponse | None:
+        # On top of the test itself, the node needs time to start a core and to look up the exit address.
+        timeout = timeout or test_timeout + 20
+        return await self._handle_grpc_request(
+            method=self._client.TestOutbounds,
+            request=service.OutboundTestRequest(
+                outbounds=outbounds, tags=tags, mode=mode, url=url, dns=dns, timeout=test_timeout
+            ),
             timeout=timeout,
         )
 
@@ -454,11 +571,11 @@ class Node(PasarGuardNode):
             return users
         return failed
 
-    async def _check_node_health(self):
+    async def _check_node_health(self) -> None:
         """Health check task with proper cancellation handling"""
         health_check_interval = 10
         max_retries = 3
-        retry_delay = 2
+        retry_delay = 1.0
         retries = 0
         self.logger.debug(f"[{self.name}] Health check task started")
 
@@ -477,6 +594,7 @@ class Node(PasarGuardNode):
                         self.logger.debug(f"[{self.name}] Node health is HEALTHY")
                         await self.set_health(Health.HEALTHY)
                     retries = 0
+                    retry_delay = 1.0
                 except Exception as e:
                     retries += 1
                     error_type = type(e).__name__
@@ -492,8 +610,9 @@ class Node(PasarGuardNode):
                             f"[{self.name}] Health check failed, retry {retries}/{max_retries} in {retry_delay}s | "
                             f"Error: {error_type} - {e!s}"
                         )
-                        await asyncio.sleep(retry_delay)
-                        continue
+                    await asyncio.sleep(random.uniform(max(1.0, retry_delay / 2), retry_delay))
+                    retry_delay = min(retry_delay * 2, 60.0)
+                    continue
 
                 try:
                     await asyncio.wait_for(asyncio.sleep(health_check_interval), timeout=health_check_interval + 1)
@@ -551,7 +670,7 @@ class Node(PasarGuardNode):
         stream_task = None
         leaving = asyncio.Event()
 
-        async def _receive_logs(stream: Stream[service.Empty, service.Log]):
+        async def _receive_logs(stream: Stream[service.Empty, service.Log]) -> None:
             """Receive log messages and put them in the queue."""
             try:
                 while True:

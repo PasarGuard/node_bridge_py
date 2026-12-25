@@ -1,8 +1,10 @@
 import asyncio
 import logging
+import random
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from typing import TypeVar, overload
+from types import TracebackType
+from typing import Any, NoReturn, Self, TypeVar, overload
 
 import aiohttp
 from google.protobuf.message import DecodeError, Message
@@ -13,6 +15,7 @@ from PasarGuardNodeBridge.common import service_pb2 as service
 from PasarGuardNodeBridge.controller import FailedUsers, Health, NodeAPIError
 from PasarGuardNodeBridge.log_stream import deliver_stream_error
 from PasarGuardNodeBridge.storage import LifecycleOperation, LifecycleStatus
+from PasarGuardNodeBridge.tls import verification_error_detail
 from PasarGuardNodeBridge.utils import format_host_for_url
 
 ProtoMessageT = TypeVar("ProtoMessageT", bound=Message)
@@ -24,20 +27,21 @@ class Node(PasarGuardNode):
         address: str,
         port: int,
         api_port: int,
-        server_ca: str,
         api_key: str,
         name: str = "default",
-        extra: dict | None = None,
+        extra: dict[str, Any] | None = None,
         logger: logging.Logger | None = None,
         default_timeout: int = 10,
         internal_timeout: int = 15,
         proxy: str | None = None,
-        **kwargs,
-    ):
+        *,
+        server_ca: str | None = None,
+        certificate_sha256: str | None = None,
+        **kwargs: Any,
+    ) -> None:
         host_for_url = format_host_for_url(address)
         service_url = f"https://{host_for_url}:{api_port}/"
         super().__init__(
-            server_ca,
             api_key,
             service_url,
             name,
@@ -46,12 +50,16 @@ class Node(PasarGuardNode):
             default_timeout,
             internal_timeout,
             proxy,
+            server_ca=server_ca,
+            certificate_sha256=certificate_sha256,
             **kwargs,
         )
 
         url = f"https://{host_for_url}:{port}/"
         self._client = LazyClientSession(
-            ssl_context=self.ctx,
+            ssl_context=self.http1_ctx,
+            tls_policy=self._tls_policy,
+            tls_status=self._service_tls_status,
             headers={"Content-Type": "application/x-protobuf", "x-api-key": api_key},
             base_url=url,
             timeout=make_timeout(None),
@@ -62,10 +70,12 @@ class Node(PasarGuardNode):
 
         self._node_lock = asyncio.Lock()
 
-    async def __aenter__(self):
+    async def __aenter__(self) -> Self:
         return self
 
-    async def __aexit__(self, exc_type, exc_val, exc_tb):
+    async def __aexit__(
+        self, exc_type: type[BaseException] | None, exc_val: BaseException | None, exc_tb: TracebackType | None
+    ) -> None:
         await self.stop()
         await self._client.close()
         await self._json_client.close()
@@ -83,8 +93,10 @@ class Node(PasarGuardNode):
             raise NodeAPIError(code=-2, detail=f"Error deserialising protobuf: {e}")
         return proto_instance
 
-    def _handle_error(self, error: BaseException):
-        if isinstance(error, aiohttp.ServerDisconnectedError):
+    def _handle_error(self, error: BaseException) -> NoReturn:
+        if isinstance(error, aiohttp.ClientConnectorCertificateError):
+            raise NodeAPIError(code=-2, detail=verification_error_detail(error))
+        elif isinstance(error, aiohttp.ServerDisconnectedError):
             raise NodeAPIError(code=500, detail=f"Server closed connection: {error}")
         elif isinstance(error, aiohttp.ClientConnectorError):
             # Connection errors (connection refused, DNS errors, etc.) are NOT timeouts
@@ -234,9 +246,7 @@ class Node(PasarGuardNode):
                         self.logger.debug(
                             f"[{self.name}] Best-effort stop request failed | Error: {type(e).__name__} - {e!s}"
                         )
-                    await self._release_lifecycle_lease(
-                        lease, LifecycleStatus.STOPPED, desired=LifecycleStatus.STOPPED
-                    )
+                    await self._release_lifecycle_lease(lease, LifecycleStatus.STOPPED, desired=LifecycleStatus.STOPPED)
             except BaseException:
                 await self._release_lifecycle_lease(lease, LifecycleStatus.BROKEN, desired=LifecycleStatus.STOPPED)
                 raise
@@ -282,6 +292,28 @@ class Node(PasarGuardNode):
             timeout=timeout,
             proto_message=service.LatencyRequest(name=name),
             proto_response_class=service.LatencyResponse,
+        )
+
+    async def test_outbounds(
+        self,
+        outbounds: str,
+        tags: list[str],
+        mode: str = "http",
+        url: str = "https://www.google.com/generate_204",
+        dns: str = "",
+        test_timeout: int = 10,
+        timeout: int | None = None,
+    ) -> service.OutboundTestResponse | None:
+        # On top of the test itself, the node needs time to start a core and to look up the exit address.
+        timeout = timeout or test_timeout + 20
+        return await self._make_request(
+            method="POST",
+            endpoint="outbounds/test",
+            timeout=timeout,
+            proto_message=service.OutboundTestRequest(
+                outbounds=outbounds, tags=tags, mode=mode, url=url, dns=dns, timeout=test_timeout
+            ),
+            proto_response_class=service.OutboundTestResponse,
         )
 
     async def get_user_online_stats(self, email: str, timeout: int | None = None) -> service.OnlineStatResponse | None:
@@ -351,7 +383,7 @@ class Node(PasarGuardNode):
                     break
             return bytes(encoded)
 
-        async def _iter_chunks():
+        async def _iter_chunks() -> AsyncGenerator[bytes, None]:
             # Send a terminating empty chunk when no users are provided
             if not users:
                 chunk_bytes = self._serialize_protobuf(service.UsersChunk(index=0, last=True))
@@ -509,11 +541,11 @@ class Node(PasarGuardNode):
                 failed.append(user)
         return failed
 
-    async def _check_node_health(self):
+    async def _check_node_health(self) -> None:
         """Health check task with proper cancellation handling"""
         health_check_interval = 10
         max_retries = 3
-        retry_delay = 2
+        retry_delay = 1.0
         retries = 0
         self.logger.debug(f"[{self.name}] Health check task started")
 
@@ -532,6 +564,7 @@ class Node(PasarGuardNode):
                         self.logger.debug(f"[{self.name}] Node health is HEALTHY")
                         await self.set_health(Health.HEALTHY)
                     retries = 0
+                    retry_delay = 1.0
                 except Exception as e:
                     retries += 1
                     error_type = type(e).__name__
@@ -547,8 +580,9 @@ class Node(PasarGuardNode):
                             f"[{self.name}] Health check failed, retry {retries}/{max_retries} in {retry_delay}s | "
                             f"Error: {error_type} - {e!s}"
                         )
-                        await asyncio.sleep(retry_delay)
-                        continue
+                    await asyncio.sleep(random.uniform(max(1.0, retry_delay / 2), retry_delay))
+                    retry_delay = min(retry_delay * 2, 60.0)
+                    continue
 
                 try:
                     await asyncio.wait_for(asyncio.sleep(health_check_interval), timeout=health_check_interval + 1)

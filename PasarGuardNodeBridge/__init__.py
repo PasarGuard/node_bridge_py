@@ -12,14 +12,15 @@ Features:
 - Extensible with custom metadata via the `extra` argument
 
 Author: PasarGuard
-Version: 0.9.4
+Version: 0.13.0
 """
 
-__version__ = "0.9.4"
+__version__ = "0.13.0"
 __author__ = "PasarGuard"
 
 
 from enum import Enum
+from typing import Any
 
 from PasarGuardNodeBridge.abstract_node import PasarGuardNode
 from PasarGuardNodeBridge.controller import Health, NodeAPIError
@@ -52,9 +53,11 @@ def create_node(
     connection: NodeType,
     address: str,
     port: int,
-    server_ca: str,
     api_key: str,
-    **kwargs,
+    *,
+    server_ca: str | None = None,
+    certificate_sha256: str | None = None,
+    **kwargs: Any,
 ) -> PasarGuardNode:
     """
     Create and initialize a PasarGuard node instance using the specified connection type.
@@ -66,14 +69,17 @@ def create_node(
         connection (NodeType): Type of node connection. Must be `NodeType.grpc` or `NodeType.rest`.
         address (str): IP address or domain name of the node.
         port (int): Port number used to connect to the node.
-        server_ca (str): The server's SSL certificate as a string (PEM format).
-        api_key (str): API key used for authentication with the node.
+        api_key (str): Required API key used for authentication with the node.
+        server_ca (str | None): Optional keyword-only PEM trust certificates; defaults to None for system trust.
+        certificate_sha256 (str | None): Optional leaf certificate pin; takes precedence over PEM.
         **kwargs: Additional optional arguments:
             - name (str): Node instance name for logging. Defaults to "default".
             - extra (dict): Optional dictionary to pass custom metadata or configuration. Defaults to {}.
             - logger (logging.Logger): Custom logger instance. If None, a default logger is created.
             - default_timeout (int): Default timeout in seconds for public API methods. Defaults to 10.
             - internal_timeout (int): Default timeout in seconds for internal operations. Defaults to 15.
+            - max_closed_streams (int | None): gRPC closed-stream history per connection. Defaults to 4096.
+              Values below 128 are raised to 128. Use None to keep the h2 default.
             - proxy (str): Optional upstream proxy URL. Supports socks4, socks4a, socks5, socks5h,
               http, and https URL forms with or without credentials.
 
@@ -118,6 +124,7 @@ def create_node(
             address=address,
             port=port,
             server_ca=server_ca,
+            certificate_sha256=certificate_sha256,
             api_key=api_key,
             **kwargs,
         )
@@ -127,6 +134,7 @@ def create_node(
             address=address,
             port=port,
             server_ca=server_ca,
+            certificate_sha256=certificate_sha256,
             api_key=api_key,
             **kwargs,
         )
@@ -135,10 +143,13 @@ def create_node(
         raise ValueError("invalid backend type")
 
 
-def create_node_from_config(config: NodeConfig, **runtime_overrides) -> PasarGuardNode:
+def create_node_from_config(config: NodeConfig, **runtime_overrides: Any) -> PasarGuardNode:
     data = config.to_dict()
     data.update(runtime_overrides)
     connection = NodeType(data.pop("connection"))
+    if connection is NodeType.rest:
+        data.pop("max_message_size", None)
+        data.pop("max_closed_streams", None)
     return create_node(connection=connection, **data)
 
 
@@ -147,7 +158,7 @@ async def save_node_config(registry: NodeRegistryProtocol, node_id: str, config:
 
 
 async def create_node_from_registry(
-    registry: NodeRegistryProtocol, node_id: str, **runtime_overrides
+    registry: NodeRegistryProtocol, node_id: str, **runtime_overrides: Any
 ) -> PasarGuardNode:
     config = await registry.get_node(node_id)
     if config is None:

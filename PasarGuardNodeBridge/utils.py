@@ -6,6 +6,7 @@ from grpclib.const import Status
 from PasarGuardNodeBridge.common.service_pb2 import (
     Hysteria,
     Masque,
+    Mtproto,
     Proxy,
     Shadowsocks,
     Trojan,
@@ -26,23 +27,38 @@ def create_proxy(
     vless_flow: str | None = None,
     trojan_password: str | None = None,
     shadowsocks_password: str | None = None,
-    shadowsocks_method: str | None = None,
     wireguard_public_key: str | None = None,
     wireguard_peer_ips: list[str] | None = None,
     hysteria_auth: str | None = None,
     masque_pass: str | None = None,
+    mtproto_secret: str | None = None,
+    mtproto_user_ad_tag: str | None = None,
+    mtproto_max_tcp_conns: int | None = None,
+    mtproto_max_unique_ips: int | None = None,
 ) -> Proxy:
     if wireguard_peer_ips is None:
         wireguard_peer_ips = []
+
+    # Only users with a non-blank secret get proxies.mtproto: the node skips an MTProto user without a valid one,
+    # and every other user keeps the exact wire bytes it had before this field existed.
+    mtproto = None
+    if mtproto_secret and mtproto_secret.strip():
+        mtproto = Mtproto(
+            secret=mtproto_secret,
+            user_ad_tag=mtproto_user_ad_tag,
+            max_tcp_conns=mtproto_max_tcp_conns or 0,
+            max_unique_ips=mtproto_max_unique_ips or 0,
+        )
 
     return Proxy(
         vmess=Vmess(id=vmess_id),
         vless=Vless(id=vless_id, flow=vless_flow),
         trojan=Trojan(password=trojan_password),
-        shadowsocks=Shadowsocks(password=shadowsocks_password, method=shadowsocks_method),
+        shadowsocks=Shadowsocks(password=shadowsocks_password),
         wireguard=Wireguard(public_key=wireguard_public_key, peer_ips=wireguard_peer_ips),
         hysteria=Hysteria(auth=hysteria_auth),
-        masque=Masque(**{"pass": masque_pass})
+        masque=Masque(**{"pass": masque_pass}),
+        mtproto=mtproto,
     )
 
 
