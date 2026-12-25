@@ -133,7 +133,7 @@ For a private proxy CA, configure the runtime trust store (for example, `SSL_CER
 
 ## User/Proxy Builders
 
-Use helpers for creating protobuf user/proxy payloads.
+Use helpers for creating protobuf user/proxy payloads. For Shadowsocks, supply the user password here and set the encryption method in each inbound’s settings.
 
 ```python
 user = Bridge.create_user(
@@ -144,7 +144,6 @@ user = Bridge.create_user(
         vless_flow="",
         trojan_password="",
         shadowsocks_password="",
-        shadowsocks_method="",
         wireguard_public_key="",
         wireguard_peer_ips=["10.10.0.2/32"],
     ),
@@ -508,6 +507,36 @@ await node.remove_routing_rule("r1")
 await node.override_balancer_target("balancer-tag", "outbound-tag")
 ```
 
+### 9. Live Outbound Tests
+
+`test_outbounds()` makes the node test outbounds in a temporary core. They do not have to be part
+of the running config, so you can test changes before you save them. Like the routing calls, this is
+xray-only and fails with `Bridge.NodeAPIError` code `501` on other backends. A node that is too old
+for it answers `501` over gRPC and `404` over REST.
+
+```python
+import json
+
+outbounds = [
+    {"tag": "direct", "protocol": "freedom"},
+    {"tag": "proxy", "protocol": "socks", "settings": {"address": "192.0.2.1", "port": 1080}},
+]
+response = await node.test_outbounds(json.dumps(outbounds), ["direct", "proxy"], mode="http")
+
+for result in response.results:
+    print(result.tag, f"{result.delay} ms" if result.success else result.error)
+```
+
+One call tests up to 16 tags, and `mode` is one of these:
+
+- `tcp` connects to the server of the outbound. An outbound without a TCP port to dial gets the `http` test.
+- `http` times a request over a connection that is already open, and looks up the exit IP and country.
+- `real` times the first request, including the time it takes to connect.
+
+The node does not test a WireGuard tunnel that its running core uses, because a second session would
+stop the traffic of that tunnel for about 15 seconds. The result then has the mode `background` and
+holds what the observatory of the core measured last.
+
 ## API Reference
 
 ### Lifecycle
@@ -530,6 +559,7 @@ await node.override_balancer_target("balancer-tag", "outbound-tag")
 - `get_backend_stats(timeout=None)`
 - `get_stats(stat_type, reset=True, name="", timeout=None)`
 - `get_outbounds_latency(name="", timeout=None)`
+- `test_outbounds(outbounds, tags, mode="http", url="https://www.google.com/generate_204", dns="", test_timeout=10, timeout=None)` (Xray-only)
 - `get_user_online_stats(email, timeout=None)`
 - `get_user_online_ip_list(email, timeout=None)`
 

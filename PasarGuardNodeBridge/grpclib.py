@@ -27,14 +27,57 @@ from PasarGuardNodeBridge.utils import format_host_for_url, grpc_to_http_status,
 RequestT = TypeVar("RequestT", bound=Message)
 ResponseT = TypeVar("ResponseT", bound=Message)
 
+# h2 retains 65,536 entries per connection by default. Smaller histories save
+# memory but shorten the window for recognising late HEADERS after a reset.
+DEFAULT_MAX_CLOSED_STREAMS = 4096
+MIN_MAX_CLOSED_STREAMS = 128
+_logger = logging.getLogger(__name__)
 
-class ProxiedChannel(Channel):
+
+def _normalize_max_closed_streams(limit: int | None, log: logging.Logger) -> int | None:
+    if limit is None:
+        return None
+    if isinstance(limit, bool) or not isinstance(limit, int):
+        raise TypeError("max_closed_streams must be an integer or None")
+    if limit < MIN_MAX_CLOSED_STREAMS:
+        log.warning("max_closed_streams=%d is below the minimum, using %d", limit, MIN_MAX_CLOSED_STREAMS)
+        return MIN_MAX_CLOSED_STREAMS
+    return limit
+
+
+class _CappedChannel(Channel):
+    def __init__(self, *args: Any, max_closed_streams: int | None = DEFAULT_MAX_CLOSED_STREAMS, **kwargs: Any) -> None:
+        self._max_closed_streams = _normalize_max_closed_streams(max_closed_streams, _logger)
+        super().__init__(*args, **kwargs)
+
+    async def _open_connection(self) -> H2Protocol:
+        return await super()._create_connection()
+
+    async def _create_connection(self) -> H2Protocol:
+        protocol = await self._open_connection()
+        if self._max_closed_streams is None:
+            return protocol
+
+        # grpclib has initialized h2, but no RPC can use the connection yet.
+        # h2 checks the limit on each insertion and exposes no public setter.
+        try:
+            history = protocol.connection._connection._closed_streams
+            if hasattr(history, "_size_limit"):
+                history._size_limit = self._max_closed_streams
+                return protocol
+        except (AttributeError, TypeError):
+            pass
+        _logger.warning("Unable to apply max_closed_streams=%d with this grpclib/h2 version", self._max_closed_streams)
+        return protocol
+
+
+class ProxiedChannel(_CappedChannel):
     def __init__(self, *args: Any, proxy_url: str, proxy_rdns: bool | None = None, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self._proxy_url = proxy_url
         self._proxy_rdns = proxy_rdns
 
-    async def _create_connection(self) -> H2Protocol:
+    async def _open_connection(self) -> H2Protocol:
         proxy = Proxy.from_url(self._proxy_url, rdns=self._proxy_rdns)
         sock = await proxy.connect(dest_host=self._host, dest_port=self._port)
         server_hostname = self._config.ssl_target_name_override or self._host
@@ -51,7 +94,7 @@ class ProxiedChannel(Channel):
         return protocol
 
 
-class VerifiedChannel(Channel):
+class VerifiedChannel(_CappedChannel):
     def __init__(self, *args: Any, tls_policy: TLSPolicy, tls_status: TLSStatus | None = None, **kwargs: Any) -> None:
         self._tls_policy = tls_policy
         self._tls_status = tls_status
@@ -94,6 +137,7 @@ class Node(PasarGuardNode):
         *,
         server_ca: str | None = None,
         certificate_sha256: str | None = None,
+        max_closed_streams: int | None = DEFAULT_MAX_CLOSED_STREAMS,
         **kwargs: Any,
     ) -> None:
         host_for_url = format_host_for_url(address)
@@ -112,6 +156,7 @@ class Node(PasarGuardNode):
             **kwargs,
         )
 
+        max_closed_streams = _normalize_max_closed_streams(max_closed_streams, self.logger)
         try:
             # Set HTTP/2 window sizes to 64MB to handle large node configurations
             # Default is 4MB which can be exceeded with many users or large configs
@@ -129,6 +174,7 @@ class Node(PasarGuardNode):
 
             self.channel = channel_class(
                 host=normalize_host(address),
+                max_closed_streams=max_closed_streams,
                 tls_policy=self._tls_policy,
                 tls_status=self._service_tls_status,
                 port=port,
@@ -313,6 +359,26 @@ class Node(PasarGuardNode):
         return await self._handle_grpc_request(
             method=self._client.GetOutboundsLatency,
             request=service.LatencyRequest(name=name),
+            timeout=timeout,
+        )
+
+    async def test_outbounds(
+        self,
+        outbounds: str,
+        tags: list[str],
+        mode: str = "http",
+        url: str = "https://www.google.com/generate_204",
+        dns: str = "",
+        test_timeout: int = 10,
+        timeout: int | None = None,
+    ) -> service.OutboundTestResponse | None:
+        # On top of the test itself, the node needs time to start a core and to look up the exit address.
+        timeout = timeout or test_timeout + 20
+        return await self._handle_grpc_request(
+            method=self._client.TestOutbounds,
+            request=service.OutboundTestRequest(
+                outbounds=outbounds, tags=tags, mode=mode, url=url, dns=dns, timeout=test_timeout
+            ),
             timeout=timeout,
         )
 
