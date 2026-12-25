@@ -7,6 +7,7 @@ from types import TracebackType
 from typing import Any, NoReturn, Self, TypeVar, overload
 
 import aiohttp
+from aiohttp.http_exceptions import BadStatusLine
 from google.protobuf.message import DecodeError, Message
 
 from PasarGuardNodeBridge.abstract_node import PasarGuardNode
@@ -19,6 +20,25 @@ from PasarGuardNodeBridge.tls import verification_error_detail
 from PasarGuardNodeBridge.utils import format_host_for_url
 
 ProtoMessageT = TypeVar("ProtoMessageT", bound=Message)
+
+NOT_HTTP1 = (
+    "Protocol error: the answer is not HTTP/1.1, which the REST API needs. "
+    "Check the port, and that a reverse proxy in front of the node does not answer with HTTP/2"
+)
+
+
+def _is_not_http1(error: BaseException) -> bool:
+    """True if the answer had no HTTP/1.x status line. aiohttp reports that as status 400, which nobody sent."""
+    if not isinstance(error, aiohttp.ClientResponseError):
+        return False
+    parse_error = error.__cause__
+    status_error = getattr(parse_error, "__cause__", None) or parse_error
+    if not isinstance(status_error, BadStatusLine):
+        return False
+    if status_error.line:
+        return not status_error.line.startswith("HTTP/1.")
+    # aiohttp's C parser leaves line empty and shows the received bytes in the diagnostic.
+    return not any(line.lstrip().startswith(("b'HTTP/1.", 'b"HTTP/1.')) for line in status_error.message.splitlines())
 
 
 class Node(PasarGuardNode):
@@ -109,6 +129,8 @@ class Node(PasarGuardNode):
             raise NodeAPIError(code=-2, detail=f"Network error: {error}")
         elif isinstance(error, BufferedStatusError):
             raise NodeAPIError(code=error.response.status_code, detail=f"HTTP error: {error.response.text}")
+        elif _is_not_http1(error):
+            raise NodeAPIError(code=-2, detail=NOT_HTTP1)
         elif isinstance(error, aiohttp.ClientResponseError):
             raise NodeAPIError(code=error.status, detail=f"HTTP error: {error.message}")
         else:
@@ -414,8 +436,9 @@ class Node(PasarGuardNode):
                     return []
             except Exception as e:
                 error_type = type(e).__name__
+                error_text = NOT_HTTP1 if _is_not_http1(e) else str(e)
                 self.logger.warning(
-                    f"[{self.name}] Chunked REST sync failed for {len(users)} user(s) | Error: {error_type} - {e!s}"
+                    f"[{self.name}] Chunked REST sync failed for {len(users)} user(s) | Error: {error_type} - {error_text}"
                 )
                 # The node answers 500 with its backend's error when it refused the batch. It answers
                 # "backend not initialized" or "backend is not started" (also 500) or 503 when no core
@@ -426,7 +449,7 @@ class Node(PasarGuardNode):
                     and e.response.status_code == 500
                     and detail not in ("backend not initialized", "backend is not started")
                 )
-                return FailedUsers(users, rejected=rejected, detail=detail if rejected else str(e))
+                return FailedUsers(users, rejected=rejected, detail=detail if rejected else error_text)
 
     async def list_routing_rules(self, timeout: int | None = None) -> service.RoutingRulesResponse | None:
         timeout = timeout or self._default_timeout
