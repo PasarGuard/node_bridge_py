@@ -28,10 +28,16 @@ NOT_HTTP1 = (
 
 def _is_not_http1(error: BaseException) -> bool:
     """True if the answer had no HTTP/1.x status line. aiohttp reports that as status 400, which nobody sent."""
+    if not isinstance(error, aiohttp.ClientResponseError):
+        return False
     parse_error = error.__cause__
-    return isinstance(error, aiohttp.ClientResponseError) and isinstance(
-        getattr(parse_error, "__cause__", None) or parse_error, BadStatusLine
-    )
+    status_error = getattr(parse_error, "__cause__", None) or parse_error
+    if not isinstance(status_error, BadStatusLine):
+        return False
+    if status_error.line:
+        return not status_error.line.startswith("HTTP/1.")
+    # aiohttp's C parser leaves line empty and shows the received bytes in the diagnostic.
+    return not any(line.lstrip().startswith(("b'HTTP/1.", 'b"HTTP/1.')) for line in status_error.message.splitlines())
 
 
 class Node(PasarGuardNode):

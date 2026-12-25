@@ -90,6 +90,19 @@ class RestProtocolErrorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(error.code, 400)
         self.assertEqual(error.detail, "HTTP error: bad body")
 
+    async def test_malformed_http1_status_keeps_parser_error(self):
+        self.answer = b"HTTP/1.1 abc OK\r\n\r\n"
+        error = await self.request_error()
+        self.assertEqual(error.code, 400)
+        self.assertIn("abc OK", error.detail)
+
+    async def test_chunked_sync_keeps_malformed_http1_detail(self):
+        self.answer = b"HTTP/1.1 abc OK\r\n\r\n"
+        users = [service.User(email="user")]
+        failed = await self.node.sync_users_chunked(users, chunk_size=1, timeout=5)
+        self.assertEqual(list(failed), users)
+        self.assertIn("abc OK", failed.detail)
+
     async def test_chunked_sync_reports_protocol_error(self):
         self.answer = b"HTTP/2 200\r\ncontent-length: 0\r\n\r\n"
         users = [service.User(email=f"user-{index}") for index in range(3)]
