@@ -1,6 +1,5 @@
 import asyncio
 import logging
-import math
 import random
 import ssl
 from collections.abc import AsyncGenerator
@@ -43,6 +42,11 @@ def _normalize_max_closed_streams(limit: int | None, log: logging.Logger) -> int
         log.warning("max_closed_streams=%d is below the minimum, using %d", limit, MIN_MAX_CLOSED_STREAMS)
         return MIN_MAX_CLOSED_STREAMS
     return limit
+
+
+def _allow(deadline: asyncio.Timeout, seconds: float) -> None:
+    """Give a stream this many seconds from now: it may take long as long as it moves."""
+    deadline.reschedule(asyncio.get_running_loop().time() + seconds)
 
 
 class _CappedChannel(Channel):
@@ -431,31 +435,26 @@ class Node(PasarGuardNode):
         if flush_pending:
             await self.flush_pending_users()
 
-        chunk_count = max(1, math.ceil(len(users) / chunk_size))
-        budget = timeout + self._internal_timeout * (chunk_count + 2)
         async with self._node_lock:
             try:
                 async with (
-                    asyncio.timeout(budget),
+                    asyncio.timeout(self._internal_timeout) as deadline,
                     self._client.SyncUsersChunked.open(metadata=self._metadata) as stream,
                 ):
                     if not users:
-                        await asyncio.wait_for(
-                            stream.send_message(service.UsersChunk(index=0, last=True)),
-                            timeout=self._internal_timeout,
-                        )
+                        await stream.send_message(service.UsersChunk(index=0, last=True))
                     else:
                         total_users = len(users)
                         for index, start in enumerate(range(0, total_users, chunk_size)):
                             chunk_users = users[start : start + chunk_size]
                             is_last = start + chunk_size >= total_users
-                            await asyncio.wait_for(
-                                stream.send_message(service.UsersChunk(users=chunk_users, index=index, last=is_last)),
-                                timeout=self._internal_timeout,
-                            )
+                            _allow(deadline, self._internal_timeout)
+                            await stream.send_message(service.UsersChunk(users=chunk_users, index=index, last=is_last))
 
+                    # Also covers closing the stream, which waits for the node's trailers
+                    _allow(deadline, self._internal_timeout + timeout)
                     await stream.end()
-                    await asyncio.wait_for(stream.recv_message(), timeout=timeout)
+                    await stream.recv_message()
                     return []
             except Exception as e:
                 error_type = type(e).__name__
@@ -557,18 +556,23 @@ class Node(PasarGuardNode):
     async def _sync_batch_users(self, users: list[service.User]) -> list[service.User]:
         """Sync users via gRPC SyncUser stream. Returns failed users."""
         failed = []
-        budget = self._internal_timeout * (len(users) + 2)
         try:
-            async with asyncio.timeout(budget), self._client.SyncUser.open(metadata=self._metadata) as stream:
+            async with (
+                asyncio.timeout(self._internal_timeout) as deadline,
+                self._client.SyncUser.open(metadata=self._metadata) as stream,
+            ):
                 for user in users:
+                    _allow(deadline, self._internal_timeout)
                     try:
-                        await asyncio.wait_for(stream.send_message(user), timeout=self._internal_timeout)
+                        await stream.send_message(user)
                     except Exception as e:
                         error_type = type(e).__name__
                         self.logger.warning(
                             f"[{self.name}] Failed to sync user {user.email} | Error: {error_type} - {e!s}"
                         )
                         failed.append(user)
+                # The node applies the users one by one and answers after the last of them
+                _allow(deadline, 2 * self._internal_timeout + len(users))
                 await stream.end()
         except Exception as e:
             # Stream-level failure - all users failed
