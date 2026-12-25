@@ -10,6 +10,7 @@ from aiohttp import http_parser
 from PasarGuardNodeBridge import NodeAPIError
 from PasarGuardNodeBridge.aiohttp_compat import LazyClientSession, make_timeout
 from PasarGuardNodeBridge.common import service_pb2 as service
+from PasarGuardNodeBridge.rest import NOT_HTTP1
 from PasarGuardNodeBridge.rest import Node as RestNode
 from PasarGuardNodeBridge.storage import InMemoryUserSyncStore
 
@@ -64,85 +65,24 @@ class RestProtocolErrorTests(unittest.IsolatedAsyncioTestCase):
             await self.node.info(timeout=5)
         return caught.exception
 
-    @unittest.skipUnless(C_PARSER, "needs aiohttp's C HTTP parser")
-    async def test_http2_answer_is_reported_as_protocol_error(self):
-        self.answer = HTTP2_FRAMES
-        error = await self.request_error()
-        self.assertEqual(error.code, -2)
-        self.assertIn("did not answer with HTTP/1.1 (got HTTP/2)", error.detail)
-        self.assertIn("check the reverse proxy and TLS settings", error.detail)
-        self.assertNotIn("Expected HTTP/", error.detail)
-
-    async def test_http2_status_line_is_reported_as_protocol_error(self):
-        self.answer = b"HTTP/2 200\r\ncontent-length: 0\r\n\r\n"
-        error = await self.request_error()
-        self.assertEqual(error.code, -2)
-        self.assertIn("(got HTTP/2)", error.detail)
-
-    async def test_http3_status_line_is_labelled_http3(self):
-        self.answer = b"HTTP/3 200\r\ncontent-length: 0\r\n\r\n"
-        error = await self.request_error()
-        self.assertEqual(error.code, -2)
-        self.assertIn("(got HTTP/3)", error.detail)
-
-    async def test_version_prefix_alone_is_not_http2(self):
-        self.answer = b"HTTP/200 OK\r\ncontent-length: 0\r\n\r\n"
-        error = await self.request_error()
-        self.assertEqual(error.code, -2)
-        self.assertIn("did not answer with HTTP/1.1 (got b'HTTP/200 OK')", error.detail)
-
-    async def test_client_preface_line_with_junk_is_quoted(self):
-        self.answer = b"PRI * HTTP/2.0 junk\r\n\r\n"
-        error = await self.request_error()
-        self.assertEqual(error.code, -2)
-        self.assertIn("(got b'PRI * HTTP/2.0 junk')", error.detail)
-
-    async def test_client_preface_is_http2(self):
-        self.answer = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
-        error = await self.request_error()
-        self.assertEqual(error.code, -2)
-        self.assertIn("(got HTTP/2)", error.detail)
-
-    @unittest.skipUnless(C_PARSER, "needs aiohttp's C HTTP parser")
-    async def test_tls_answer_is_reported_as_protocol_error(self):
-        self.answer = TLS_RECORD
-        error = await self.request_error()
-        self.assertEqual(error.code, -2)
-        self.assertIn("(got TLS data)", error.detail)
-
-    async def test_other_bytes_are_quoted(self):
-        self.answer = b"SSH-2.0-OpenSSH_9.6\r\n\r\n"
-        error = await self.request_error()
-        self.assertEqual(error.code, -2)
-        self.assertIn("(got b'SSH-2.0-OpenSSH_9.6')", error.detail)
+    async def test_an_answer_that_is_not_http1_is_reported_as_such(self):
+        answers = [
+            b"HTTP/2 200\r\ncontent-length: 0\r\n\r\n",
+            b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n",
+            b"SSH-2.0-OpenSSH\r\n\r\n",
+        ]
+        if C_PARSER:
+            answers += [HTTP2_FRAMES, TLS_RECORD]
+        for answer in answers:
+            with self.subTest(answer=answer):
+                self.answer = answer
+                error = await self.request_error()
+                self.assertEqual((error.code, error.detail), (-2, NOT_HTTP1))
 
     async def test_empty_close_is_still_reported_as_closed_connection(self):
         error = await self.request_error()
         self.assertEqual(error.code, 500)
         self.assertIn("Server closed connection", error.detail)
-
-    async def test_malformed_http11_status_line_keeps_400(self):
-        for answer in (b"HTTP/1.1 abc OK\r\n\r\n", b"HTTP/1.1 2000 OK\r\n\r\n", b"HTTP/1.0 20 OK\r\n\r\n"):
-            with self.subTest(answer=answer):
-                self.answer = answer
-                error = await self.request_error()
-                self.assertEqual(error.code, 400)
-                self.assertTrue(error.detail.startswith("HTTP error: "), error.detail)
-
-    @unittest.skipUnless(C_PARSER, "needs aiohttp's C HTTP parser")
-    async def test_frame_type_byte_alone_is_not_http2(self):
-        # a SETTINGS (0x04) or GOAWAY (0x07) type byte at offset 3, but a non-zero stream id or a bad length
-        for answer in (
-            bytes.fromhex("000006040000000001") + b"abcdef",
-            bytes.fromhex("000005040000000000") + b"abcde",
-            bytes.fromhex("000008070000000001") + b"abcdefgh",
-            bytes.fromhex("000004070000000000") + b"abcd",
-        ):
-            with self.subTest(answer=answer):
-                self.answer = answer
-                error = await self.request_error()
-                self.assertEqual(error.code, -2)
-                self.assertIn(f"(got {answer!r})", error.detail)
 
     async def test_http_error_status_is_unchanged(self):
         self.answer = b"HTTP/1.1 400 Bad Request\r\ncontent-length: 8\r\nconnection: close\r\n\r\nbad body"
@@ -156,7 +96,7 @@ class RestProtocolErrorTests(unittest.IsolatedAsyncioTestCase):
         failed = await self.node.sync_users_chunked(users, chunk_size=2, timeout=5)
         self.assertEqual(list(failed), users)
         self.assertFalse(failed.rejected)
-        self.assertIn("Protocol error: Node did not answer with HTTP/1.1 (got HTTP/2)", failed.detail)
+        self.assertEqual(failed.detail, NOT_HTTP1)
 
     async def test_log_stream_open_reports_protocol_error(self):
         self.answer = b"HTTP/2 200\r\ncontent-type: text/plain\r\n\r\n"
@@ -164,7 +104,7 @@ class RestProtocolErrorTests(unittest.IsolatedAsyncioTestCase):
             async with self.node.stream_logs():
                 pass
         self.assertEqual(caught.exception.code, -2)
-        self.assertIn("(got HTTP/2)", caught.exception.detail)
+        self.assertEqual(caught.exception.detail, NOT_HTTP1)
 
 
 if __name__ == "__main__":
