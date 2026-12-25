@@ -44,6 +44,11 @@ def _normalize_max_closed_streams(limit: int | None, log: logging.Logger) -> int
     return limit
 
 
+def _allow(deadline: asyncio.Timeout, seconds: float) -> None:
+    """Give a stream this many seconds from now: it may take long as long as it moves."""
+    deadline.reschedule(asyncio.get_running_loop().time() + seconds)
+
+
 class _CappedChannel(Channel):
     def __init__(self, *args: Any, max_closed_streams: int | None = DEFAULT_MAX_CLOSED_STREAMS, **kwargs: Any) -> None:
         self._max_closed_streams = _normalize_max_closed_streams(max_closed_streams, _logger)
@@ -432,24 +437,24 @@ class Node(PasarGuardNode):
 
         async with self._node_lock:
             try:
-                async with self._client.SyncUsersChunked.open(metadata=self._metadata) as stream:
+                async with (
+                    asyncio.timeout(self._internal_timeout) as deadline,
+                    self._client.SyncUsersChunked.open(metadata=self._metadata) as stream,
+                ):
                     if not users:
-                        await asyncio.wait_for(
-                            stream.send_message(service.UsersChunk(index=0, last=True)),
-                            timeout=self._internal_timeout,
-                        )
+                        await stream.send_message(service.UsersChunk(index=0, last=True))
                     else:
                         total_users = len(users)
                         for index, start in enumerate(range(0, total_users, chunk_size)):
                             chunk_users = users[start : start + chunk_size]
                             is_last = start + chunk_size >= total_users
-                            await asyncio.wait_for(
-                                stream.send_message(service.UsersChunk(users=chunk_users, index=index, last=is_last)),
-                                timeout=self._internal_timeout,
-                            )
+                            _allow(deadline, self._internal_timeout)
+                            await stream.send_message(service.UsersChunk(users=chunk_users, index=index, last=is_last))
 
+                    # Also covers closing the stream, which waits for the node's trailers
+                    _allow(deadline, self._internal_timeout + timeout)
                     await stream.end()
-                    await asyncio.wait_for(stream.recv_message(), timeout=timeout)
+                    await stream.recv_message()
                     return []
             except Exception as e:
                 error_type = type(e).__name__
@@ -552,16 +557,22 @@ class Node(PasarGuardNode):
         """Sync users via gRPC SyncUser stream. Returns failed users."""
         failed = []
         try:
-            async with self._client.SyncUser.open(metadata=self._metadata) as stream:
+            async with (
+                asyncio.timeout(self._internal_timeout) as deadline,
+                self._client.SyncUser.open(metadata=self._metadata) as stream,
+            ):
                 for user in users:
+                    _allow(deadline, self._internal_timeout)
                     try:
-                        await asyncio.wait_for(stream.send_message(user), timeout=self._internal_timeout)
+                        await stream.send_message(user)
                     except Exception as e:
                         error_type = type(e).__name__
                         self.logger.warning(
                             f"[{self.name}] Failed to sync user {user.email} | Error: {error_type} - {e!s}"
                         )
                         failed.append(user)
+                # The node applies the users one by one and answers after the last of them
+                _allow(deadline, 2 * self._internal_timeout + len(users))
                 await stream.end()
         except Exception as e:
             # Stream-level failure - all users failed
