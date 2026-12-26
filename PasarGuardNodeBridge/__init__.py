@@ -12,10 +12,10 @@ Features:
 - Extensible with custom metadata via the `extra` argument
 
 Author: PasarGuard
-Version: 0.13.0
+Version: 0.13.1
 """
 
-__version__ = "0.13.0"
+__version__ = "0.13.1"
 __author__ = "PasarGuard"
 
 
