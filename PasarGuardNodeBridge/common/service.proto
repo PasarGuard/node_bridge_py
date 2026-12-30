@@ -353,11 +353,22 @@ message ConnectionEvent {
 
 message ConnectionsRequest {
   uint32 max_events_per_sec = 1; // 0 is no limit
+  // Count connections that are not sent as events in summaries instead of dropping them.
+  bool summarize = 2;
+}
+// Connections of one user from one address that were not sent as events.
+message ConnectionSummary {
+  string email = 1;
+  string src_ip = 2;
+  uint32 accepted = 3;
+  uint32 rejected = 4;
+  int64 last_ts_us = 5; // of the last one, 0 when the core printed none
 }
 
 message ConnectionBatch {
   repeated ConnectionEvent events = 1;
   uint32 dropped = 2; // left out since the last batch: over the limit, or the panel was too slow
+  repeated ConnectionSummary summaries = 3; // every 10 seconds at most
 }
 
 // Pro only. The addresses of all online users.

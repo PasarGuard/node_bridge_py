@@ -573,18 +573,36 @@ class ConnectionEvent(_message.Message):
     def __init__(self, ts_us: _Optional[int] = ..., email: _Optional[str] = ..., src_ip: _Optional[str] = ..., src_port: _Optional[int] = ..., network: _Optional[str] = ..., dst_host: _Optional[str] = ..., dst_port: _Optional[int] = ..., inbound: _Optional[str] = ..., outbound: _Optional[str] = ..., status: _Optional[_Union[ConnectionEvent.Status, str]] = ..., detail: _Optional[str] = ...) -> None: ...
 
 class ConnectionsRequest(_message.Message):
-    __slots__ = ("max_events_per_sec",)
+    __slots__ = ("max_events_per_sec", "summarize")
     MAX_EVENTS_PER_SEC_FIELD_NUMBER: _ClassVar[int]
+    SUMMARIZE_FIELD_NUMBER: _ClassVar[int]
     max_events_per_sec: int
-    def __init__(self, max_events_per_sec: _Optional[int] = ...) -> None: ...
+    summarize: bool
+    def __init__(self, max_events_per_sec: _Optional[int] = ..., summarize: bool = ...) -> None: ...
+
+class ConnectionSummary(_message.Message):
+    __slots__ = ("email", "src_ip", "accepted", "rejected", "last_ts_us")
+    EMAIL_FIELD_NUMBER: _ClassVar[int]
+    SRC_IP_FIELD_NUMBER: _ClassVar[int]
+    ACCEPTED_FIELD_NUMBER: _ClassVar[int]
+    REJECTED_FIELD_NUMBER: _ClassVar[int]
+    LAST_TS_US_FIELD_NUMBER: _ClassVar[int]
+    email: str
+    src_ip: str
+    accepted: int
+    rejected: int
+    last_ts_us: int
+    def __init__(self, email: _Optional[str] = ..., src_ip: _Optional[str] = ..., accepted: _Optional[int] = ..., rejected: _Optional[int] = ..., last_ts_us: _Optional[int] = ...) -> None: ...
 
 class ConnectionBatch(_message.Message):
-    __slots__ = ("events", "dropped")
+    __slots__ = ("events", "dropped", "summaries")
     EVENTS_FIELD_NUMBER: _ClassVar[int]
     DROPPED_FIELD_NUMBER: _ClassVar[int]
+    SUMMARIES_FIELD_NUMBER: _ClassVar[int]
     events: _containers.RepeatedCompositeFieldContainer[ConnectionEvent]
     dropped: int
-    def __init__(self, events: _Optional[_Iterable[_Union[ConnectionEvent, _Mapping]]] = ..., dropped: _Optional[int] = ...) -> None: ...
+    summaries: _containers.RepeatedCompositeFieldContainer[ConnectionSummary]
+    def __init__(self, events: _Optional[_Iterable[_Union[ConnectionEvent, _Mapping]]] = ..., dropped: _Optional[int] = ..., summaries: _Optional[_Iterable[_Union[ConnectionSummary, _Mapping]]] = ...) -> None: ...
 
 class OnlineUser(_message.Message):
     __slots__ = ("email", "ips")

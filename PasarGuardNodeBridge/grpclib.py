@@ -652,10 +652,14 @@ class Node(PasarGuardNode):
         finally:
             self.logger.debug(f"[{self.name}] Health check task finished")
 
-    async def stream_connections(self, max_events_per_sec: int = 0) -> AsyncGenerator[service.ConnectionBatch, None]:
+    async def stream_connections(
+        self, max_events_per_sec: int = 0, summarize: bool = False
+    ) -> AsyncGenerator[service.ConnectionBatch, None]:
         try:
             async with self._client.StreamConnections.open(metadata=self._metadata) as stream:
-                await stream.send_message(service.ConnectionsRequest(max_events_per_sec=max_events_per_sec), end=True)
+                await stream.send_message(
+                    service.ConnectionsRequest(max_events_per_sec=max_events_per_sec, summarize=summarize), end=True
+                )
                 while (batch := await stream.recv_message()) is not None:
                     yield batch
         except Exception as e:

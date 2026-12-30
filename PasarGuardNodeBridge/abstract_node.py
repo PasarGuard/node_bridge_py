@@ -140,8 +140,13 @@ class PasarGuardNode(Controller, ABC):
         raise NotImplementedError
 
     @abstractmethod
-    def stream_connections(self, max_events_per_sec: int = 0) -> AsyncGenerator[service.ConnectionBatch, None]:
+    def stream_connections(
+        self, max_events_per_sec: int = 0, summarize: bool = False
+    ) -> AsyncGenerator[service.ConnectionBatch, None]:
         """Yield the connections of all users in batches, for nodes with the feature ``connections.stream``.
+
+        ``max_events_per_sec`` limits how many connections are sent one by one. The node drops the others,
+        or with ``summarize`` counts them per user and address in ``batch.summaries``.
 
         It only ends by raising NodeAPIError, also when the node closes the stream because its core restarted.
         Wrap it in ``contextlib.aclosing`` to close the stream as soon as you stop reading.

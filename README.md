@@ -499,6 +499,8 @@ async with aclosing(node.stream_connections()) as batches:
 
 The node collects events for up to 250 ms per batch. If you read too slowly it drops events and counts them
 in `dropped`, and `max_events_per_sec` sets a limit of your own.
+With `summarize=True` it drops nothing: `batch.summaries` then has how many further connections each user had from
+each address, about every 10 seconds.
 
 ### 8. Maintenance Endpoints
 
@@ -627,7 +629,7 @@ Xray-only (gRPC and REST); on a non-xray backend these raise `NodeAPIError(501)`
 ### Logging
 
 - `stream_logs(max_queue_size=1000)` async context manager returning an `asyncio.Queue`
-- `stream_connections(max_events_per_sec=0)` async generator of `ConnectionBatch`
+- `stream_connections(max_events_per_sec=0, summarize=False)` async generator of `ConnectionBatch`
 
 ### Maintenance
 

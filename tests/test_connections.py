@@ -50,7 +50,7 @@ class ConnectionTests(unittest.IsolatedAsyncioTestCase):
     @contextlib.asynccontextmanager
     async def grpc_node(self):
         async def connections(stream):
-            self.limit = (await stream.recv_message()).max_events_per_sec
+            self.limit = await stream.recv_message()
             if self.ending == "refuse":
                 raise GRPCError(Status.UNIMPLEMENTED, "no such call")
             for batch in BATCHES:
@@ -96,7 +96,7 @@ class ConnectionTests(unittest.IsolatedAsyncioTestCase):
     @contextlib.asynccontextmanager
     async def rest_node(self):
         async def connections(request):
-            self.limit = service.ConnectionsRequest.FromString(await request.read()).max_events_per_sec
+            self.limit = service.ConnectionsRequest.FromString(await request.read())
             if self.ending == "refuse":
                 return web.Response(status=501, text="no such call")
             response = web.StreamResponse()
@@ -151,10 +151,10 @@ class ConnectionTests(unittest.IsolatedAsyncioTestCase):
             async with make() as node:
                 got = []
                 with self.assertRaises(NodeAPIError) as raised:
-                    async for batch in node.stream_connections(max_events_per_sec=50):
+                    async for batch in node.stream_connections(max_events_per_sec=50, summarize=True):
                         got.append(batch)
                 self.assertEqual(got, BATCHES)
-                self.assertEqual(self.limit, 50)
+                self.assertEqual((self.limit.max_events_per_sec, self.limit.summarize), (50, True))
                 self.assertIn("ended by the node", raised.exception.detail)
 
     async def test_a_node_without_the_call(self):
