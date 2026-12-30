@@ -405,6 +405,15 @@ class Node(PasarGuardNode):
             timeout=timeout,
         )
 
+    async def get_online_users(self, timeout: int | None = None) -> service.OnlineUsersResponse | None:
+        """The addresses of all online users, for nodes with the feature ``users.online.bulk``."""
+        timeout = timeout or self._default_timeout
+        return await self._handle_grpc_request(
+            method=self._client.GetOnlineUsers,
+            request=service.Empty(),
+            timeout=timeout,
+        )
+
     async def sync_users(
         self, users: list[service.User], flush_pending: bool = False, timeout: int | None = None
     ) -> service.Empty | None:
@@ -642,6 +651,16 @@ class Node(PasarGuardNode):
                 self.logger.exception(f"[{self.name}] Failed to set health to BROKEN | Error: {error_type_set}")
         finally:
             self.logger.debug(f"[{self.name}] Health check task finished")
+
+    async def stream_connections(self, max_events_per_sec: int = 0) -> AsyncGenerator[service.ConnectionBatch, None]:
+        try:
+            async with self._client.StreamConnections.open(metadata=self._metadata) as stream:
+                await stream.send_message(service.ConnectionsRequest(max_events_per_sec=max_events_per_sec), end=True)
+                while (batch := await stream.recv_message()) is not None:
+                    yield batch
+        except Exception as e:
+            self._handle_error(e)
+        raise NodeAPIError(-1, "Connection stream ended by the node")
 
     @asynccontextmanager
     async def stream_logs(self, max_queue_size: int = 1000) -> AsyncGenerator[asyncio.Queue[str | NodeAPIError], None]:

@@ -360,6 +360,16 @@ class Node(PasarGuardNode):
             proto_response_class=service.StatsOnlineIpListResponse,
         )
 
+    async def get_online_users(self, timeout: int | None = None) -> service.OnlineUsersResponse | None:
+        """The addresses of all online users, for nodes with the feature ``users.online.bulk``."""
+        timeout = timeout or self._default_timeout
+        return await self._make_request(
+            method="GET",
+            endpoint="stats/users/online",
+            timeout=timeout,
+            proto_response_class=service.OnlineUsersResponse,
+        )
+
     async def sync_users(
         self, users: list[service.User], flush_pending: bool = False, timeout: int | None = None
     ) -> service.Empty | None:
@@ -624,6 +634,34 @@ class Node(PasarGuardNode):
                 self.logger.exception(f"[{self.name}] Failed to set health to BROKEN | Error: {error_type_set}")
         finally:
             self.logger.debug(f"[{self.name}] Health check task finished")
+
+    async def stream_connections(self, max_events_per_sec: int = 0) -> AsyncGenerator[service.ConnectionBatch, None]:
+        response = None
+        try:
+            request = service.ConnectionsRequest(max_events_per_sec=max_events_per_sec)
+            response = await self._client.get(
+                "/connections", data=request.SerializeToString(), timeout=make_timeout(None)
+            )
+            if response.status >= 400:
+                (await buffer_response(response)).raise_for_status()
+            while True:
+                # Each batch has its size in front, as a protobuf varint.
+                size = shift = 0
+                while True:
+                    byte = (await response.content.readexactly(1))[0]
+                    size |= (byte & 0x7F) << shift
+                    shift += 7
+                    if byte < 0x80:
+                        break
+                yield service.ConnectionBatch.FromString(await response.content.readexactly(size))
+        except asyncio.IncompleteReadError:
+            pass
+        except Exception as e:
+            self._handle_error(e)
+        finally:
+            if response is not None:
+                response.close()
+        raise NodeAPIError(-1, "Connection stream ended by the node")
 
     @asynccontextmanager
     async def stream_logs(self, max_queue_size: int = 1000) -> AsyncGenerator[asyncio.Queue[str | NodeAPIError], None]:

@@ -94,6 +94,14 @@ class NodeServiceBase(abc.ABC):
     async def OverrideBalancerTarget(self, stream: 'grpclib.server.Stream[PasarGuardNodeBridge.common.service_pb2.OverrideBalancerTargetRequest, PasarGuardNodeBridge.common.service_pb2.Empty]') -> None:
         pass
 
+    @abc.abstractmethod
+    async def StreamConnections(self, stream: 'grpclib.server.Stream[PasarGuardNodeBridge.common.service_pb2.ConnectionsRequest, PasarGuardNodeBridge.common.service_pb2.ConnectionBatch]') -> None:
+        pass
+
+    @abc.abstractmethod
+    async def GetOnlineUsers(self, stream: 'grpclib.server.Stream[PasarGuardNodeBridge.common.service_pb2.Empty, PasarGuardNodeBridge.common.service_pb2.OnlineUsersResponse]') -> None:
+        pass
+
     def __mapping__(self) -> typing.Dict[str, grpclib.const.Handler]:
         return {
             '/service.NodeService/Start': grpclib.const.Handler(
@@ -215,6 +223,18 @@ class NodeServiceBase(abc.ABC):
                 grpclib.const.Cardinality.UNARY_UNARY,
                 PasarGuardNodeBridge.common.service_pb2.OverrideBalancerTargetRequest,
                 PasarGuardNodeBridge.common.service_pb2.Empty,
+            ),
+            '/service.NodeService/StreamConnections': grpclib.const.Handler(
+                self.StreamConnections,
+                grpclib.const.Cardinality.UNARY_STREAM,
+                PasarGuardNodeBridge.common.service_pb2.ConnectionsRequest,
+                PasarGuardNodeBridge.common.service_pb2.ConnectionBatch,
+            ),
+            '/service.NodeService/GetOnlineUsers': grpclib.const.Handler(
+                self.GetOnlineUsers,
+                grpclib.const.Cardinality.UNARY_UNARY,
+                PasarGuardNodeBridge.common.service_pb2.Empty,
+                PasarGuardNodeBridge.common.service_pb2.OnlineUsersResponse,
             ),
         }
 
@@ -341,4 +361,16 @@ class NodeServiceStub:
             '/service.NodeService/OverrideBalancerTarget',
             PasarGuardNodeBridge.common.service_pb2.OverrideBalancerTargetRequest,
             PasarGuardNodeBridge.common.service_pb2.Empty,
+        )
+        self.StreamConnections = grpclib.client.UnaryStreamMethod(
+            channel,
+            '/service.NodeService/StreamConnections',
+            PasarGuardNodeBridge.common.service_pb2.ConnectionsRequest,
+            PasarGuardNodeBridge.common.service_pb2.ConnectionBatch,
+        )
+        self.GetOnlineUsers = grpclib.client.UnaryUnaryMethod(
+            channel,
+            '/service.NodeService/GetOnlineUsers',
+            PasarGuardNodeBridge.common.service_pb2.Empty,
+            PasarGuardNodeBridge.common.service_pb2.OnlineUsersResponse,
         )

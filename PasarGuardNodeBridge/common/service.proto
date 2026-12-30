@@ -332,6 +332,44 @@ message OverrideBalancerTargetRequest {
 }
 
 // Service for node management and connection
+// Pro only. One connection a user opened, read from the access log of the core.
+message ConnectionEvent {
+  enum Status {
+    ACCEPTED = 0;
+    REJECTED = 1;
+  }
+  int64 ts_us = 1; // Unix time in microseconds, 0 when the core printed none
+  string email = 2;
+  string src_ip = 3;
+  uint32 src_port = 4;
+  string network = 5;
+  string dst_host = 6;
+  uint32 dst_port = 7;
+  string inbound = 8;
+  string outbound = 9;
+  Status status = 10;
+  string detail = 11; // why it was rejected
+}
+
+message ConnectionsRequest {
+  uint32 max_events_per_sec = 1; // 0 is no limit
+}
+
+message ConnectionBatch {
+  repeated ConnectionEvent events = 1;
+  uint32 dropped = 2; // left out since the last batch: over the limit, or the panel was too slow
+}
+
+// Pro only. The addresses of all online users.
+message OnlineUser {
+  string email = 1;
+  repeated string ips = 2;
+}
+
+message OnlineUsersResponse {
+  repeated OnlineUser users = 1;
+}
+
 service NodeService {
   rpc Start(Backend) returns (BaseInfoResponse) {}
   rpc Stop(Empty) returns (Empty) {}
@@ -359,4 +397,7 @@ service NodeService {
   rpc AddRoutingRule(AddRoutingRuleRequest) returns (Empty) {}
   rpc RemoveRoutingRule(RemoveRoutingRuleRequest) returns (Empty) {}
   rpc OverrideBalancerTarget(OverrideBalancerTargetRequest) returns (Empty) {}
+
+  rpc StreamConnections(ConnectionsRequest) returns (stream ConnectionBatch) {}
+  rpc GetOnlineUsers(Empty) returns (OnlineUsersResponse) {}
 }

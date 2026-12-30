@@ -539,3 +539,63 @@ class OverrideBalancerTargetRequest(_message.Message):
     balancer_tag: str
     target: str
     def __init__(self, balancer_tag: _Optional[str] = ..., target: _Optional[str] = ...) -> None: ...
+
+class ConnectionEvent(_message.Message):
+    __slots__ = ("ts_us", "email", "src_ip", "src_port", "network", "dst_host", "dst_port", "inbound", "outbound", "status", "detail")
+    class Status(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+        __slots__ = ()
+        ACCEPTED: _ClassVar[ConnectionEvent.Status]
+        REJECTED: _ClassVar[ConnectionEvent.Status]
+    ACCEPTED: ConnectionEvent.Status
+    REJECTED: ConnectionEvent.Status
+    TS_US_FIELD_NUMBER: _ClassVar[int]
+    EMAIL_FIELD_NUMBER: _ClassVar[int]
+    SRC_IP_FIELD_NUMBER: _ClassVar[int]
+    SRC_PORT_FIELD_NUMBER: _ClassVar[int]
+    NETWORK_FIELD_NUMBER: _ClassVar[int]
+    DST_HOST_FIELD_NUMBER: _ClassVar[int]
+    DST_PORT_FIELD_NUMBER: _ClassVar[int]
+    INBOUND_FIELD_NUMBER: _ClassVar[int]
+    OUTBOUND_FIELD_NUMBER: _ClassVar[int]
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    DETAIL_FIELD_NUMBER: _ClassVar[int]
+    ts_us: int
+    email: str
+    src_ip: str
+    src_port: int
+    network: str
+    dst_host: str
+    dst_port: int
+    inbound: str
+    outbound: str
+    status: ConnectionEvent.Status
+    detail: str
+    def __init__(self, ts_us: _Optional[int] = ..., email: _Optional[str] = ..., src_ip: _Optional[str] = ..., src_port: _Optional[int] = ..., network: _Optional[str] = ..., dst_host: _Optional[str] = ..., dst_port: _Optional[int] = ..., inbound: _Optional[str] = ..., outbound: _Optional[str] = ..., status: _Optional[_Union[ConnectionEvent.Status, str]] = ..., detail: _Optional[str] = ...) -> None: ...
+
+class ConnectionsRequest(_message.Message):
+    __slots__ = ("max_events_per_sec",)
+    MAX_EVENTS_PER_SEC_FIELD_NUMBER: _ClassVar[int]
+    max_events_per_sec: int
+    def __init__(self, max_events_per_sec: _Optional[int] = ...) -> None: ...
+
+class ConnectionBatch(_message.Message):
+    __slots__ = ("events", "dropped")
+    EVENTS_FIELD_NUMBER: _ClassVar[int]
+    DROPPED_FIELD_NUMBER: _ClassVar[int]
+    events: _containers.RepeatedCompositeFieldContainer[ConnectionEvent]
+    dropped: int
+    def __init__(self, events: _Optional[_Iterable[_Union[ConnectionEvent, _Mapping]]] = ..., dropped: _Optional[int] = ...) -> None: ...
+
+class OnlineUser(_message.Message):
+    __slots__ = ("email", "ips")
+    EMAIL_FIELD_NUMBER: _ClassVar[int]
+    IPS_FIELD_NUMBER: _ClassVar[int]
+    email: str
+    ips: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, email: _Optional[str] = ..., ips: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class OnlineUsersResponse(_message.Message):
+    __slots__ = ("users",)
+    USERS_FIELD_NUMBER: _ClassVar[int]
+    users: _containers.RepeatedCompositeFieldContainer[OnlineUser]
+    def __init__(self, users: _Optional[_Iterable[_Union[OnlineUser, _Mapping]]] = ...) -> None: ...

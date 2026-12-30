@@ -479,7 +479,28 @@ async with node.stream_logs(max_queue_size=200) as log_queue:
         print(item)
 ```
 
-### 7. Maintenance Endpoints
+### 7. Connections And Online Users
+
+Reading the connections from the log costs the node and you a lot more than these two calls. Nodes that have
+them list `connections.stream` and `users.online.bulk` in `(await node.info()).features`.
+
+```python
+from contextlib import aclosing
+
+online = await node.get_online_users()  # everybody at once: online.users[0].email, .ips
+
+async with aclosing(node.stream_connections()) as batches:
+    async for batch in batches:  # raises Bridge.NodeAPIError when the stream ends
+        for event in batch.events:
+            print(event.email, event.src_ip, event.dst_host, event.dst_port)
+        if batch.dropped:
+            print(f"{batch.dropped} left out")
+```
+
+The node collects events for up to 250 ms per batch. If you read too slowly it drops events and counts them
+in `dropped`, and `max_events_per_sec` sets a limit of your own.
+
+### 8. Maintenance Endpoints
 
 These methods use the node-serviced REST JSON API (`api_port`) for both gRPC and
 REST clients. Requests include the configured `x-api-key` and return a buffered
@@ -504,7 +525,7 @@ for hard reset), independent of `default_timeout`. Errors raise `NodeAPIError`
 with the server's status code and detail; an unreachable management API raises
 code `503`, and a conflicting lifecycle operation raises code `409`.
 
-### 8. Routing APIs
+### 9. Routing APIs
 
 Routing operations work over both gRPC and REST. They are xray-only: on a non-xray
 (e.g. WireGuard) node the call fails with `Bridge.NodeAPIError` code `501`.
@@ -528,7 +549,7 @@ await node.remove_routing_rule("r1")
 await node.override_balancer_target("balancer-tag", "outbound-tag")
 ```
 
-### 9. Live Outbound Tests
+### 10. Live Outbound Tests
 
 `test_outbounds()` makes the node test outbounds in a temporary core. They do not have to be part
 of the running config, so you can test changes before you save them. Like the routing calls, this is
@@ -583,6 +604,7 @@ holds what the observatory of the core measured last.
 - `test_outbounds(outbounds, tags, mode="http", url="https://www.google.com/generate_204", dns="", test_timeout=10, timeout=None)` (Xray-only)
 - `get_user_online_stats(email, timeout=None)`
 - `get_user_online_ip_list(email, timeout=None)`
+- `get_online_users(timeout=None)`
 
 ### User Sync
 
@@ -605,6 +627,7 @@ Xray-only (gRPC and REST); on a non-xray backend these raise `NodeAPIError(501)`
 ### Logging
 
 - `stream_logs(max_queue_size=1000)` async context manager returning an `asyncio.Queue`
+- `stream_connections(max_events_per_sec=0)` async generator of `ConnectionBatch`
 
 ### Maintenance
 

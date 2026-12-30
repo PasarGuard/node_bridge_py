@@ -1,5 +1,6 @@
 from abc import ABC, abstractmethod
 from asyncio import Queue
+from collections.abc import AsyncGenerator
 from contextlib import AbstractAsyncContextManager
 
 from PasarGuardNodeBridge.common import service_pb2 as service
@@ -69,6 +70,10 @@ class PasarGuardNode(Controller, ABC):
         raise NotImplementedError
 
     @abstractmethod
+    async def get_online_users(self, timeout: int | None = None) -> service.OnlineUsersResponse | None:
+        raise NotImplementedError
+
+    @abstractmethod
     async def sync_users(
         self, users: list[service.User], flush_pending: bool = False, timeout: int | None = None
     ) -> service.Empty | None:
@@ -132,4 +137,13 @@ class PasarGuardNode(Controller, ABC):
 
     @abstractmethod
     def stream_logs(self, max_queue_size: int = 1000) -> AbstractAsyncContextManager[Queue[str | NodeAPIError]]:
+        raise NotImplementedError
+
+    @abstractmethod
+    def stream_connections(self, max_events_per_sec: int = 0) -> AsyncGenerator[service.ConnectionBatch, None]:
+        """Yield the connections of all users in batches, for nodes with the feature ``connections.stream``.
+
+        It only ends by raising NodeAPIError, also when the node closes the stream because its core restarted.
+        Wrap it in ``contextlib.aclosing`` to close the stream as soon as you stop reading.
+        """
         raise NotImplementedError
