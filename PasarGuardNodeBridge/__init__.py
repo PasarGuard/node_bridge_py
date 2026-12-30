@@ -15,7 +15,7 @@ Author: PasarGuard
 Version: 0.13.1
 """
 
-__version__ = "0.13.1"
+__version__ = "0.14.0"
 __author__ = "PasarGuard"
 
 
@@ -41,7 +41,7 @@ from PasarGuardNodeBridge.storage import (
     SnapshotUserSyncStoreProtocol,
     UserSyncStoreProtocol,
 )
-from PasarGuardNodeBridge.utils import create_proxy, create_user
+from PasarGuardNodeBridge.utils import create_limits, create_proxy, create_user
 
 
 class NodeType(str, Enum):
@@ -184,6 +184,7 @@ __all__ = [
     "PasarGuardNode",
     "SnapshotUserSyncStoreProtocol",
     "UserSyncStoreProtocol",
+    "create_limits",
     "create_node",
     "create_node_from_config",
     "create_node_from_registry",

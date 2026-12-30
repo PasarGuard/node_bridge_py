@@ -163,6 +163,27 @@ proxies = Bridge.create_proxy(
 )
 ```
 
+`create_proxy` also takes the logins of sing-box and VPN cores: `tuic_uuid` and `tuic_password`, `anytls_password`,
+`naive_username` and `naive_password`, and `vpn_password`. A login that is missing or incomplete is not sent.
+
+### User limits
+
+Pro nodes limit what one user may use at the same time. `None` leaves the core's default and `0` is unlimited. Speeds
+are in kbit/s for each direction. `xray`, `singbox` and `vpn` replace a value on that kind of core only:
+
+```python
+from PasarGuardNodeBridge.common.service_pb2 import CoreLimits
+
+user = Bridge.create_user(
+    email="42",
+    proxies=proxies,
+    inbounds=["inbound-tag-1"],
+    limits=Bridge.create_limits(ips=2, speed=20_000, singbox=CoreLimits(speed=10_000)),
+)
+```
+
+`(await node.info()).features` lists what the running core enforces. Other nodes ignore the limits.
+
 ## Start/Stop Lifecycle
 
 You should `start()` before calling stats/sync/log methods.

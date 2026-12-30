@@ -2,7 +2,7 @@ import inspect
 import unittest
 
 from PasarGuardNodeBridge.common import service_pb2 as service
-from PasarGuardNodeBridge.utils import create_proxy
+from PasarGuardNodeBridge.utils import create_limits, create_proxy, create_user
 
 MTPROTO_SECRET = "0123456789abcdef0123456789abcdef"
 
@@ -229,11 +229,62 @@ class BackendTypeTest(unittest.TestCase):
         self.assertEqual(service.BackendType.WIREGUARD, 1)
         self.assertEqual(service.BackendType.MTPROTO, 2)
         self.assertEqual(service.BackendType.Name(2), "MTPROTO")
+        self.assertEqual(service.BackendType.SINGBOX, 3)
+        self.assertEqual(service.BackendType.VPN, 100)
 
     def test_backend_carries_mtproto_type(self):
         backend = service.Backend(type=service.BackendType.MTPROTO, config="{}")
 
         self.assertEqual(service.Backend.FromString(backend.SerializeToString()).type, service.BackendType.MTPROTO)
+
+
+class CoreLoginsTest(unittest.TestCase):
+    def test_logins_use_the_fields_of_the_node(self):
+        proxy = create_proxy(
+            tuic_uuid="id",
+            tuic_password="t",
+            anytls_password="a",
+            naive_username="n",
+            naive_password="p",
+            vpn_password="v",
+        )
+
+        self.assertEqual(proxy.tuic, service.Tuic(uuid="id", password="t"))
+        self.assertEqual(proxy.anytls.password, "a")
+        self.assertEqual(proxy.naive, service.Naive(username="n", password="p"))
+        self.assertEqual(proxy.vpn.password, "v")
+        numbers = {name: field.number for name, field in service.Proxy.DESCRIPTOR.fields_by_name.items()}
+        self.assertEqual([numbers[name] for name in ("tuic", "anytls", "naive", "vpn")], [9, 10, 13, 100])
+
+    def test_incomplete_logins_are_left_out(self):
+        self.assertEqual(create_proxy(tuic_uuid="id", naive_password="p", anytls_password=""), legacy_proxy())
+
+
+class UserLimitsTest(unittest.TestCase):
+    def test_users_without_limits_serialize_like_before(self):
+        user = create_user("1", legacy_proxy(), ["in"])
+
+        self.assertFalse(user.HasField("limits"))
+        # Field 1 with the email, field 2 with the proxies, field 3 with the inbound, and nothing else.
+        proxies = legacy_proxy().SerializeToString()
+        self.assertEqual(user.SerializeToString(), b"\x0a\x011\x12" + bytes([len(proxies)]) + proxies + b"\x1a\x02in")
+
+    def test_unlimited_differs_from_unset(self):
+        limits = create_limits(ips=0, xray=service.CoreLimits(speed=0))
+
+        self.assertTrue(limits.HasField("ips"))
+        self.assertFalse(limits.HasField("speed"))
+        self.assertTrue(limits.xray.HasField("speed"))
+        self.assertFalse(limits.HasField("vpn"))
+
+    def test_wire_format(self):
+        limits = create_limits(devices=1, ips=2, speed=3, disconnect=4, vpn=service.CoreLimits(devices=5))
+        user = create_user("", service.Proxy(), [], limits)
+
+        payload = b"\x08\x01\x10\x02\x18\x03\x20\x04\x3a\x02\x08\x05"
+        self.assertEqual(limits.SerializeToString(), payload)
+        # Field 100, length delimited
+        self.assertEqual(user.SerializeToString()[2:], b"\xa2\x06" + bytes([len(payload)]) + payload)
 
 
 class WireguardPreSharedKeyTest(unittest.TestCase):

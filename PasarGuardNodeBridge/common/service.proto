@@ -11,12 +11,19 @@ message BaseInfoResponse {
   bool started = 1;
   string core_version = 2;
   string node_version = 3;
+  // Pro: what the running core enforces for one user: "speed_limit", "ip_limit", "device_limit" and
+  // "disconnect". "core_limits" means that it knows UserLimits' values per core, and "vpn_password"
+  // that it takes Proxy.vpn.
+  repeated string features = 100;
 }
 
 enum BackendType {
   XRAY = 0;
   WIREGUARD = 1;
   MTPROTO = 2;
+  SINGBOX = 3;
+  // Pro only. Far from the upstream values, so a new upstream backend cannot collide.
+  VPN = 100;
 }
 
 message Backend {
@@ -185,6 +192,42 @@ message Mtproto {
   // for the xray and wireguard backends; telemt must not enforce them.
 }
 
+message Tuic {
+  string uuid = 1;
+  string password = 2;
+}
+
+message AnyTLS {
+  string password = 1;
+}
+
+message ShadowTLS {
+  string password = 1;
+}
+
+message Snell {
+  string user_key = 1;
+}
+
+message Naive {
+  string username = 1;
+  string password = 2;
+}
+
+message OpenVPN {
+  string username = 1;
+  string password = 2;
+}
+
+message Hysteria2 {
+  string password = 1;
+}
+
+// Pro: the login of VPN cores. The username is User.email.
+message Vpn {
+  string password = 1; // empty derives it from the VLESS UUID
+}
+
 message Proxy {
   Vmess vmess = 1;
   Vless vless = 2;
@@ -194,12 +237,42 @@ message Proxy {
   Hysteria hysteria = 6;
   Masque masque = 7;
   Mtproto mtproto = 8;
+  Tuic tuic = 9;
+  AnyTLS anytls = 10;
+  ShadowTLS shadowtls = 11;
+  Snell snell = 12;
+  Naive naive = 13;
+  OpenVPN openvpn = 14;
+  Hysteria2 hysteria2 = 15;
+  Vpn vpn = 100; // Pro
 }
 
 message User {
   string email = 1;
   Proxy proxies = 2;
   repeated string inbounds = 3;
+  UserLimits limits = 100; // Pro
+}
+
+// Pro: what one user may use at the same time. Unset takes the core's default and 0 is
+// unlimited. BaseInfoResponse.features tells which of them the core enforces.
+message UserLimits {
+  optional uint32 devices = 1; // vpn cores
+  optional uint32 ips = 2; // vpn, xray and sing-box cores
+  optional uint32 speed = 3; // xray and sing-box cores: kbit/s in each direction, over all connections
+  // A change closes the user's open connections once, without removing the user.
+  uint32 disconnect = 4;
+  // What differs on one kind of core. Every node gets all of them and takes its own.
+  CoreLimits xray = 5;
+  CoreLimits singbox = 6;
+  CoreLimits vpn = 7;
+}
+
+// Pro: limits on one kind of core. Unset takes the value of UserLimits.
+message CoreLimits {
+  optional uint32 devices = 1;
+  optional uint32 ips = 2;
+  optional uint32 speed = 3;
 }
 
 message Users {

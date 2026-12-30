@@ -4,21 +4,47 @@ from ipaddress import ip_address
 from grpclib.const import Status
 
 from PasarGuardNodeBridge.common.service_pb2 import (
+    AnyTLS,
+    CoreLimits,
     Hysteria,
     Masque,
     Mtproto,
+    Naive,
     Proxy,
     Shadowsocks,
     Trojan,
+    Tuic,
     User,
+    UserLimits,
     Vless,
     Vmess,
+    Vpn,
     Wireguard,
 )
 
 
-def create_user(email: str, proxies: Proxy, inbounds: list[str]) -> User:
-    return User(email=email, proxies=proxies, inbounds=inbounds)
+def create_user(email: str, proxies: Proxy, inbounds: list[str], limits: UserLimits | None = None) -> User:
+    return User(email=email, proxies=proxies, inbounds=inbounds, limits=limits)
+
+
+def create_limits(
+    devices: int | None = None,
+    ips: int | None = None,
+    speed: int | None = None,
+    disconnect: int | None = None,
+    xray: CoreLimits | None = None,
+    singbox: CoreLimits | None = None,
+    vpn: CoreLimits | None = None,
+) -> UserLimits:
+    """What a user may use at the same time on a node.
+
+    ``None`` leaves the core's default and ``0`` is unlimited. ``speed`` is in kbit/s, for each direction.
+    ``xray``, ``singbox`` and ``vpn`` hold what differs on that kind of core. A new number in ``disconnect``
+    closes the user's open connections once.
+    """
+    return UserLimits(
+        devices=devices, ips=ips, speed=speed, disconnect=disconnect or 0, xray=xray, singbox=singbox, vpn=vpn
+    )
 
 
 def create_proxy(
@@ -35,6 +61,12 @@ def create_proxy(
     mtproto_user_ad_tag: str | None = None,
     mtproto_max_tcp_conns: int | None = None,
     mtproto_max_unique_ips: int | None = None,
+    tuic_uuid: str | None = None,
+    tuic_password: str | None = None,
+    anytls_password: str | None = None,
+    naive_username: str | None = None,
+    naive_password: str | None = None,
+    vpn_password: str | None = None,
 ) -> Proxy:
     if wireguard_peer_ips is None:
         wireguard_peer_ips = []
@@ -59,6 +91,11 @@ def create_proxy(
         hysteria=Hysteria(auth=hysteria_auth),
         masque=Masque(**{"pass": masque_pass}),
         mtproto=mtproto,
+        # Like MTProto, these are left out of users that do not have them.
+        tuic=Tuic(uuid=tuic_uuid, password=tuic_password) if tuic_uuid and tuic_password else None,
+        anytls=AnyTLS(password=anytls_password) if anytls_password else None,
+        naive=Naive(username=naive_username, password=naive_password) if naive_username and naive_password else None,
+        vpn=Vpn(password=vpn_password) if vpn_password else None,
     )
 
 

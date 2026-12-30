@@ -1,5 +1,8 @@
+# Newer grpcio-tools write code that needs a newer protobuf than pyproject.toml asks for.
+GRPC_TOOLS_VERSION ?= 1.80.0
+
 generate_grpc_code:
-	uv run -m grpc_tools.protoc \
+	uv run --no-project --with grpcio-tools==$(GRPC_TOOLS_VERSION) --with grpclib python -m grpc_tools.protoc \
 		-I. \
 		--python_out=. \
 		--pyi_out=. \
